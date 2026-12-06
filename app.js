@@ -1,0 +1,120 @@
+const $ = (id) => document.getElementById(id);
+const state = { password: sessionStorage.getItem("ac_admin_password") || "", files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
+async function api(action, options = {}) {
+  const response = await fetch(`/api/index?action=${encodeURIComponent(action)}${options.query || ""}`, {
+    method: options.method || "GET",
+    headers: { "Content-Type": "application/json", ...(state.password ? { "x-admin-password": state.password } : {}) },
+    ...(options.body ? { body: JSON.stringify(options.body) } : {})
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+function notice(message, error = false) { $("notice").textContent = message; $("notice").classList.remove("hidden","error-notice"); if(error) $("notice").classList.add("error-notice"); }
+function connected(label) { $("connection-state").textContent = label; $("connection-state").classList.add("connected"); $("logout-btn").classList.remove("hidden"); }
+function updateStats() {
+  $("stat-files").textContent = state.files.filter(f => f.path.includes("/database/")).length;
+  $("stat-total").textContent = state.files.length ? "Open a file" : "0";
+  $("stat-pending").textContent = state.pending.size;
+  $("publish-btn").disabled = state.pending.size === 0;
+  $("publish-summary").textContent = state.pending.size ? `${state.pending.size} file(s) have unpublished changes` : "No unpublished changes";
+}
+async function login(password) {
+  state.password = password;
+  const {config} = await api("config");
+  sessionStorage.setItem("ac_admin_password", password);
+  $("login-screen").classList.add("hidden"); $("dashboard").classList.remove("hidden");
+  connected(`${config.owner}/${config.repo} · ${config.branch}`);
+  await loadFiles();
+}
+async function loadFiles() {
+  const {files} = await api("files"); state.files = files; renderFiles(); updateStats();
+  if (state.selectedPath && files.some(f => f.path === state.selectedPath)) await selectFile(state.selectedPath);
+  else if (files.length) await selectFile(files.find(f => f.path.includes("/database/image/"))?.path || files[0].path);
+  else notice("No matching JavaScript files found under the configured Prompt Gallery root.", true);
+}
+function renderFiles() {
+  const list = $("file-list"); list.innerHTML = "";
+  state.files.filter(f => f.path.includes("/database/")).forEach(file => {
+    const b = document.createElement("button"); b.className = `file-item ${file.path === state.selectedPath ? "active" : ""}`;
+    b.textContent = file.path.split("/").pop(); b.title = file.path; b.onclick = () => selectFile(file.path).catch(e => notice(e.message,true)); list.append(b);
+  });
+}
+async function selectFile(path) {
+  state.selectedPath = path;
+  const data = await api("file", {query:`&path=${encodeURIComponent(path)}`});
+  state.current = data; state.workingRecords = structuredClone(data.records); state.originalRecords = structuredClone(data.records);
+  $("current-file-title").textContent = path.split("/").pop(); $("current-file-path").textContent = path;
+  $("add-btn").disabled = false; renderFiles(); renderPrompts(); updateStats();
+}
+function markPending() {
+  const path = state.current.path;
+  if (JSON.stringify(state.workingRecords) === JSON.stringify(state.originalRecords)) state.pending.delete(path);
+  else state.pending.set(path,{path,sha:state.current.sha,records:structuredClone(state.workingRecords)});
+  updateStats();
+}
+function renderPrompts() {
+  const q = $("search-input").value.trim().toLowerCase(), root = $("prompt-list"); root.innerHTML = "";
+  const rows = state.workingRecords.map((record,index)=>({record,index})).filter(x=>!q||JSON.stringify(x.record).toLowerCase().includes(q));
+  if(!rows.length){root.className="prompt-list empty-state";root.textContent=state.workingRecords.length?"No matching prompts.":"No prompts in this file yet.";return;}
+  root.className="prompt-list";
+  rows.forEach(({record,index})=>{
+    const card=document.createElement("article");card.className="prompt-card";
+    const info=document.createElement("div"),h=document.createElement("h3"),p=document.createElement("p"),m=document.createElement("div");
+    h.textContent=record.title||record.id||`Prompt ${index+1}`;p.textContent=record.prompt||"(No prompt text field)";
+    m.className="prompt-meta";m.textContent=[record.id?`ID: ${record.id}`:"",record.subject||"",Array.isArray(record.tags)?record.tags.join(", "):""].filter(Boolean).join(" · ");
+    info.append(h,p,m);const actions=document.createElement("div");actions.className="card-actions";
+    const edit=document.createElement("button");edit.className="mini-btn";edit.textContent="Edit";edit.onclick=()=>openEditor(index);
+    const del=document.createElement("button");del.className="mini-btn";del.textContent="Delete";del.onclick=()=>{if(confirm("Remove this prompt from the local draft? GitHub changes only after publishing.")){state.workingRecords.splice(index,1);markPending();renderPrompts();}};
+    actions.append(edit,del);card.append(info,actions);root.append(card);
+  });
+}
+function openEditor(index=null){
+  $("prompt-form").reset();$("form-error").textContent="";$("record-index").value=index===null?"":String(index);
+  const r=index===null?{}:state.workingRecords[index];$("dialog-title").textContent=index===null?"Add prompt":"Edit prompt";
+  $("field-id").value=r.id||"";$("field-prompt").value=r.prompt||"";$("field-ai-image").value=r.ai_image||"";$("field-ref-image").value=r.ref_image||"";
+  $("field-subject").value=r.subject||"";$("field-title").value=r.title||"";$("field-tags").value=Array.isArray(r.tags)?r.tags.join(", "):"";
+  const known=["id","prompt","ai_image","ref_image","subject","title","tags"],extra=Object.fromEntries(Object.entries(r).filter(([k])=>!known.includes(k)));
+  $("field-extra").value=Object.keys(extra).length?JSON.stringify(extra,null,2):"";$("prompt-dialog").showModal();
+}
+function saveEditor(e){
+  e.preventDefault();
+  try{
+    const idx=$("record-index").value,old=idx===""?{}:state.workingRecords[Number(idx)],extraText=$("field-extra").value.trim(),extra=extraText?JSON.parse(extraText):{};
+    if(!extra||typeof extra!=="object"||Array.isArray(extra))throw Error("Other fields must be a JSON object.");
+    const r={...old,...extra};r.id=$("field-id").value.trim();r.prompt=$("field-prompt").value.trim();
+    for(const [k,v] of [["ai_image",$("field-ai-image").value.trim()],["ref_image",$("field-ref-image").value.trim()],["subject",$("field-subject").value.trim()],["title",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
+    const tags=$("field-tags").value.split(",").map(x=>x.trim()).filter(Boolean);if(tags.length)r.tags=tags;else delete r.tags;
+    if(!r.id||!r.prompt)throw Error("ID and Prompt are required.");
+    if(state.workingRecords.some((x,i)=>x.id===r.id&&(idx===""||i!==Number(idx))))throw Error("This ID already exists in the selected file.");
+    if(idx==="")state.workingRecords.push(r);else state.workingRecords[Number(idx)]=r;
+    markPending();renderPrompts();$("prompt-dialog").close();
+  }catch(err){$("form-error").textContent=err.message;}
+}
+async function renderFile(path,records){
+  const res=await fetch("/api/index?action=render",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":state.password},body:JSON.stringify({path,records})});
+  const data=await res.json();if(!res.ok)throw Error(data.error||"Could not prepare source file.");return data.content;
+}
+async function reviewPublish(){
+  const list=$("change-files");list.innerHTML="";
+  for(const change of state.pending.values()){
+    const li=document.createElement("li");li.textContent=change.path;list.append(li);
+    const fresh=await api("file",{query:`&path=${encodeURIComponent(change.path)}`});
+    change.sha=fresh.sha;change.content=await renderFile(change.path,change.records);
+  }
+  $("publish-error").textContent="";$("publish-dialog").showModal();
+}
+async function publish(){
+  try{
+    $("confirm-publish").disabled=true;
+    const changes=[...state.pending.values()].map(({path,sha,content})=>({path,sha,content}));
+    const result=await api("publish",{method:"POST",body:{changes,message:$("commit-message").value.trim()}});
+    state.pending.clear();$("publish-dialog").close();notice(`Published ${result.results.length} file(s) to GitHub successfully.`);await loadFiles();
+  }catch(e){$("publish-error").textContent=e.message;}finally{$("confirm-publish").disabled=false;}
+}
+$("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await login($("admin-password").value);}catch(err){$("login-error").textContent=err.message;state.password="";}};
+$("logout-btn").onclick=()=>{sessionStorage.removeItem("ac_admin_password");state.password="";state.pending.clear();$("dashboard").classList.add("hidden");$("login-screen").classList.remove("hidden");$("logout-btn").classList.add("hidden");$("connection-state").textContent="Not connected";};
+$("refresh-btn").onclick=()=>loadFiles().catch(e=>notice(e.message,true));$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
+$("prompt-form").onsubmit=saveEditor;$("close-dialog").onclick=$("cancel-dialog").onclick=()=>$("prompt-dialog").close();
+$("publish-btn").onclick=()=>reviewPublish().catch(e=>notice(e.message,true));$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
+if(state.password)login(state.password).catch(()=>{sessionStorage.removeItem("ac_admin_password");state.password="";});

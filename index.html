@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101114">
+  <title>ac Admin Panel</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#"><span class="brand-mark"><i></i><i></i><i></i></span><span>anmolcreations <small>ADMIN PANEL</small></span></a>
+      <div class="top-actions"><span id="connection-state" class="status-dot">Not connected</span><button id="logout-btn" class="btn ghost hidden">Lock</button></div>
+    </header>
+
+    <main>
+      <section id="login-screen" class="login-wrap">
+        <div class="login-card">
+          <p class="eyebrow">PRIVATE WORKSPACE</p>
+          <h1>Welcome back.</h1>
+          <p class="muted">Sign in to manage your connected project files.</p>
+          <form id="login-form">
+            <label for="admin-password">Admin password</label>
+            <input id="admin-password" type="password" autocomplete="current-password" placeholder="Enter admin password" required>
+            <button class="btn primary full" type="submit">Unlock dashboard</button>
+          </form>
+          <p id="login-error" class="error"></p>
+        </div>
+      </section>
+
+      <section id="dashboard" class="hidden">
+        <div class="page-heading">
+          <div><p class="eyebrow">WORKSPACE / PROMTOENGINE</p><h1>Prompt Gallery</h1><p class="muted">Manage existing source records. Changes are not published until you approve them.</p></div>
+          <button id="refresh-btn" class="btn secondary">↻ Refresh from GitHub</button>
+        </div>
+        <div class="stats-grid">
+          <article class="stat-card"><span>Total prompts loaded</span><strong id="stat-total">—</strong></article>
+          <article class="stat-card"><span>Data files</span><strong id="stat-files">—</strong></article>
+          <article class="stat-card"><span>Pending changes</span><strong id="stat-pending">0</strong></article>
+        </div>
+        <div id="notice" class="notice hidden"></div>
+        <div class="workspace">
+          <aside class="sidebar">
+            <div class="section-label">DATA FILES</div>
+            <div id="file-list" class="file-list"><p class="muted small">Connect to load files.</p></div>
+          </aside>
+          <section class="content-panel">
+            <div class="toolbar">
+              <div><h2 id="current-file-title">Choose a data file</h2><p id="current-file-path" class="muted small">Prompt Gallery source</p></div>
+              <div class="toolbar-actions"><input id="search-input" class="search" type="search" placeholder="Search prompts..."><button id="add-btn" class="btn primary" disabled>＋ Add prompt</button></div>
+            </div>
+            <div id="prompt-list" class="prompt-list empty-state">Select a data file from the left to view its prompts.</div>
+          </section>
+        </div>
+        <div class="publish-bar">
+          <div><strong id="publish-summary">No unpublished changes</strong><span class="muted small">Your live repository remains unchanged until you publish.</span></div>
+          <button id="publish-btn" class="btn primary" disabled>Review &amp; publish</button>
+        </div>
+      </section>
+    </main>
+    <footer>anmolcreations <span>·</span> Built for controlled source-file management</footer>
+  </div>
+
+  <dialog id="prompt-dialog" class="modal">
+    <form id="prompt-form" method="dialog">
+      <div class="modal-head"><div><p class="eyebrow">PROMPT RECORD</p><h2 id="dialog-title">Add prompt</h2></div><button type="button" id="close-dialog" class="icon-btn">×</button></div>
+      <input type="hidden" id="record-index">
+      <label for="field-id">ID</label><input id="field-id" required placeholder="unique_prompt_id">
+      <label for="field-prompt">Prompt</label><textarea id="field-prompt" rows="6" required placeholder="Write the complete prompt..."></textarea>
+      <div class="form-grid"><div><label for="field-ai-image">AI image URL</label><input id="field-ai-image" type="url" placeholder="https://..."></div><div><label for="field-ref-image">Reference image URL</label><input id="field-ref-image" type="url" placeholder="https://..."></div></div>
+      <div class="form-grid"><div><label for="field-subject">Subject</label><input id="field-subject" placeholder="Male / Female / Couple..."></div><div><label for="field-title">Title (if used)</label><input id="field-title" placeholder="Prompt title"></div></div>
+      <label for="field-tags">Tags (comma separated)</label><input id="field-tags" placeholder="portrait, cinematic, studio">
+      <label for="field-extra">Other fields (JSON)</label><textarea id="field-extra" rows="4" spellcheck="false" placeholder='{"createdAt": 1730000000000}'></textarea>
+      <p class="muted small">Fields not filled above can be added in Other fields. The original record schema is preserved where possible.</p>
+      <div class="modal-actions"><button type="button" id="cancel-dialog" class="btn secondary">Cancel</button><button type="submit" class="btn primary">Save locally</button></div>
+      <p id="form-error" class="error"></p>
+    </form>
+  </dialog>
+
+  <dialog id="publish-dialog" class="modal">
+    <div class="modal-head"><div><p class="eyebrow">FINAL CHECK</p><h2>Review changes</h2></div><button type="button" id="close-publish" class="icon-btn">×</button></div>
+    <p class="muted">The following existing GitHub files will be updated. No other files will be changed.</p>
+    <ul id="change-files" class="change-files"></ul>
+    <label for="commit-message">Commit message</label><input id="commit-message" value="Update Prompt Gallery from ac Admin Panel">
+    <div class="warning-box">Publishing writes to the configured PromtoEngine branch. Make sure the selected records and file list are correct.</div>
+    <div class="modal-actions"><button id="cancel-publish" class="btn secondary">Go back</button><button id="confirm-publish" class="btn danger">Confirm publish to GitHub</button></div>
+    <p id="publish-error" class="error"></p>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
