@@ -1,6 +1,6 @@
 # ac Admin Panel
 
-A lightweight, AI-free admin dashboard scaffold for managing the Prompt Gallery source files in the separate `anmol-creation/promtoengine` repository.
+A lightweight, AI-free admin dashboard scaffold for managing the Prompt Gallery source files in the separate `anmol-creation/promptoengine` repository.
 
 ## What this starter includes
 
@@ -25,7 +25,7 @@ It deliberately refuses to publish if it cannot safely identify a record array. 
 1. Import this project into the `anmol-creation/ap` GitHub repository.
 2. In Vercel, import the `ap` repository as a new project.
 3. Add the environment variables from `.env.example` in Vercel Project Settings → Environment Variables.
-4. Set `PROMPT_REPO_BRANCH` to the actual default branch of `promtoengine` (the audited branch may not be `main`).
+4. Set `PROMPT_REPO_BRANCH` to the actual default branch of `promptoengine` (the audited branch may not be `main`).
 5. Deploy.
 6. Open the deployed site and enter `ADMIN_PASSWORD`.
 
@@ -39,9 +39,9 @@ npm run dev
 
 ## GitHub token permissions
 
-Create a fine-grained GitHub token restricted to the `anmol-creation/promtoengine` repository. Grant **Contents: Read and write**. Do not paste the token into the dashboard or commit it to Git. Store it only as the Vercel environment variable `GITHUB_TOKEN`.
+Create a fine-grained GitHub token restricted to the `anmol-creation/promptoengine` repository. Grant **Contents: Read and write**. Do not paste the token into the dashboard or commit it to Git. Store it only as the Vercel environment variable `GITHUB_TOKEN`.
 
-The GitHub App/integration previously returned a 403 for the `ap` repo. This app uses a server-side token for the target PromtoEngine repository, so ensure the token itself has access to `promtoengine`.
+The GitHub App/integration previously returned a 403 for the `ap` repo. This app uses a server-side token for the target PromptoEngine repository, so ensure the token itself has access to `promptoengine`.
 
 ## Safe publishing
 
