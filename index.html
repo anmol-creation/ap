@@ -68,7 +68,7 @@
       <input type="hidden" id="record-index">
       <label for="field-id">ID</label><input id="field-id" required placeholder="unique_prompt_id">
       <label for="field-prompt">Prompt</label><textarea id="field-prompt" rows="6" required placeholder="Write the complete prompt..."></textarea>
-      <div class="form-grid"><div><label for="field-ai-image">AI image URL</label><input id="field-ai-image" type="url" placeholder="https://..."></div><div><label for="field-ref-image">Reference image URL</label><input id="field-ref-image" type="url" placeholder="https://..."></div></div>
+      <div class="form-grid"><div><label for="field-ai-image">AI image URL</label><input id="field-ai-image" type="url" placeholder="https://..."><div id="field-ai-image-preview" class="image-frame field-preview"></div></div><div><label for="field-ref-image">Reference image URL</label><input id="field-ref-image" type="url" placeholder="https://..."><div id="field-ref-image-preview" class="image-frame field-preview"></div></div></div>
       <div class="form-grid"><div><label for="field-subject">Subject</label><input id="field-subject" placeholder="Male / Female / Couple..."></div><div><label for="field-title">Title (if used)</label><input id="field-title" placeholder="Prompt title"></div></div>
       <label for="field-tags">Tags (comma separated)</label><input id="field-tags" placeholder="portrait, cinematic, studio">
       <label for="field-extra">Other fields (JSON)</label><textarea id="field-extra" rows="4" spellcheck="false" placeholder='{"createdAt": 1730000000000}'></textarea>
@@ -86,6 +86,12 @@
     <div class="warning-box">Publishing writes to the configured PromtoEngine branch. Make sure the selected records and file list are correct.</div>
     <div class="modal-actions"><button id="cancel-publish" class="btn secondary">Go back</button><button id="confirm-publish" class="btn danger">Confirm publish to GitHub</button></div>
     <p id="publish-error" class="error"></p>
+  </dialog>
+  <dialog id="image-viewer" class="image-viewer" aria-labelledby="viewer-label">
+    <div class="viewer-panel">
+      <div class="viewer-head"><p id="viewer-label" class="eyebrow"></p><button type="button" id="close-viewer" class="icon-btn" aria-label="Close full-size image">×</button></div>
+      <div class="viewer-stage"><img id="viewer-image" alt=""><p id="viewer-error" class="viewer-error hidden">Image unavailable</p></div>
+    </div>
   </dialog>
   <script type="module" src="/app.js"></script>
 </body>
