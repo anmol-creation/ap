@@ -327,26 +327,24 @@ function openEditor(index=null){
 }
 async function saveEditor(e){
   e.preventDefault();
+  if(editorSaving)return;
+  editorSaving=true;
   try{
     const idx=$("record-index").value,old=idx===""?{}:state.workingRecords[Number(idx)],extraText=$("field-extra").value.trim(),extra=extraText?JSON.parse(extraText):{};
     if(!extra||typeof extra!=="object"||Array.isArray(extra))throw Error("Other fields must be a JSON object.");
     for(const [label,value] of [["AI image URL",$("field-ai-image").value.trim()],["Reference image URL",$("field-ref-image").value.trim()]]){if(value&&!isHttpUrl(value))throw Error(`${label} must start with http:// or https://.`);}
-    const r={...old,...extra};r.id=$("field-id").value.trim();r.prompt=$("field-prompt").value.trim();
+    const r={...old,...extra};r.prompt=$("field-prompt").value.trim();
     for(const [k,v] of [["ai_image",$("field-ai-image").value.trim()],["ref_image",$("field-ref-image").value.trim()],["subject",$("field-subject").value.trim()],["title",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
     const tags=$("field-tags").value.split(",").map(x=>x.trim()).filter(Boolean);if(tags.length)r.tags=tags;else delete r.tags;
-    if(!r.id||!r.prompt)throw Error("ID and Prompt are required.");
+    if(!r.prompt)throw Error("Prompt is required.");
     if(idx!==""){
-      if(state.workingRecords.some((x,i)=>x.id===r.id&&i!==Number(idx)))throw Error("This ID already exists in the selected file.");
       state.workingRecords[Number(idx)]=r;markPending();
     }else{
-      const destination=destinations.prompt.read();
-      if(destination.mode==="existing"&&destination.path===state.selectedPath){
-        if(state.workingRecords.some(x=>x.id===r.id))throw Error("This ID already exists in the selected file.");
-        state.workingRecords.push(r);markPending();
-      }else await stageRecordIn(destination,r);
+      await addNewPrompt(destinations.prompt.read(),r);
     }
     renderPrompts();$("prompt-dialog").close();
   }catch(err){$("form-error").textContent=err.message;}
+  finally{editorSaving=false;}
 }
 async function renderFile(path,records){
   const data=await api("render",{method:"POST",body:{path,records}});return data.content;
@@ -380,7 +378,10 @@ async function renderNewFile(path,records){
 }
 function prepareDestination(index) {
   $("prompt-destination").classList.toggle("hidden", index !== null);
-  if (index === null) destinations.prompt.open({ category: state.category, path: state.selectedPath }).catch(reportError);
+  if (index !== null) return;
+  promptIdIndex = null;
+  destinations.prompt.open({ category: state.category, path: state.selectedPath }).catch(reportError);
+  loadPromptIdIndex().then(loaded => { promptIdIndex = loaded; refreshPromptIdPreview(); }).catch(reportError);
 }
 async function stagedTarget(destination) {
   if (destination.mode === "new") {
@@ -392,9 +393,79 @@ async function stagedTarget(destination) {
   const file = await api("file", { query: `&path=${encodeURIComponent(destination.path)}` });
   return { path: destination.path, sha: file.sha, records: structuredClone(file.records) };
 }
-async function stageRecordIn(destination, record) {
+let editorSaving = false;
+let promptIdIndex = null;
+class PromptIdConflict extends Error {}
+function promptIdPrefix(path) {
+  return path.split("/").pop().replace(/\.js$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+function nextPromptId(prefix, ownersById) {
+  const pattern = new RegExp(`^${prefix}_(\\d+)$`);
+  let highest = 0;
+  for (const id of ownersById.keys()) {
+    const match = pattern.exec(id);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  return `${prefix}_${String(highest + 1).padStart(2, "0")}`;
+}
+function assertPromptIdAvailable(index, id, ignoredPath = "") {
+  const owners = [...(index.ownersById.get(id) || [])].filter(path => path !== ignoredPath);
+  if (owners.length) throw new PromptIdConflict(`ID ${id} already exists in ${owners.map(displayFileName).join(", ")}. Nothing was saved.`);
+}
+async function loadPromptIdIndex() {
+  const { categories } = await api("categories");
+  const persistedPaths = [];
+  for (const category of categories.filter(item => item.folder)) {
+    const { files } = await api("files", { query: `&category=${encodeURIComponent(category.id)}` });
+    persistedPaths.push(...files.filter(isDataFile).map(item => item.path));
+  }
+  const recordsByPath = new Map();
+  for (const path of persistedPaths) {
+    const staged = state.pending.get(path);
+    recordsByPath.set(path, staged ? staged.records : (await api("file", { query: `&path=${encodeURIComponent(path)}` })).records);
+  }
+  for (const [path, entry] of state.pending) if (!recordsByPath.has(path)) recordsByPath.set(path, entry.records);
+  const ownersById = new Map();
+  for (const [path, records] of recordsByPath) {
+    for (const record of records) {
+      if (!ownersById.has(record.id)) ownersById.set(record.id, new Set());
+      ownersById.get(record.id).add(path);
+    }
+  }
+  return { ownersById };
+}
+function refreshPromptIdPreview() {
+  if ($("record-index").value !== "" || !promptIdIndex) return;
+  try {
+    const destination = destinations.prompt.read();
+    $("field-id").value = nextPromptId(promptIdPrefix(destination.path), promptIdIndex.ownersById);
+  } catch {
+    $("field-id").value = "";
+  }
+}
+async function addNewPrompt(destination, record) {
+  for (let attempt = 0; ; attempt++) {
+    const index = await loadPromptIdIndex();
+    record.id = nextPromptId(promptIdPrefix(destination.path), index.ownersById);
+    try {
+      if (destination.mode === "existing" && destination.path === state.selectedPath) {
+        assertPromptIdAvailable(index, record.id);
+        state.workingRecords.push(record);
+        markPending();
+      } else {
+        await stageRecordIn(destination, record);
+      }
+      return;
+    } catch (err) {
+      if (!(err instanceof PromptIdConflict) || attempt === 2) throw err;
+    }
+  }
+}
+async function stageRecordIn(destination, record, { ignoredPath = "" } = {}) {
   const target = await stagedTarget(destination);
-  if (target.records.some(item => item.id === record.id)) throw Error(`This ID already exists in ${displayFileName(target.path)}.`);
+  const index = await loadPromptIdIndex();
+  assertPromptIdAvailable(index, record.id, ignoredPath);
+  if (target.records.some(item => item.id === record.id)) throw new PromptIdConflict(`ID ${record.id} already exists in ${displayFileName(target.path)}. Nothing was saved.`);
   target.records.push(record);
   state.pending.set(target.path, target);
   updateStats();
@@ -414,7 +485,7 @@ async function moveSelectedPrompt(e) {
   try {
     const destination = destinations.move.read();
     if (destination.mode === "existing" && destination.path === state.current.path) throw Error("Choose a different file. The prompt is already in this one.");
-    await stageRecordIn(destination, structuredClone(state.workingRecords[moveIndex]));
+    await stageRecordIn(destination, structuredClone(state.workingRecords[moveIndex]), { ignoredPath: state.current.path });
     state.workingRecords.splice(moveIndex, 1);
     markPending("source");
     renderPrompts();
@@ -447,7 +518,7 @@ function destinationPicker(prefix) {
   }
   async function loadFiles(preferredPath = "") {
     const id = ++requestId, categoryId = category.value, folder = folders.get(categoryId);
-    if (!folder) { file.replaceChildren(); file.disabled = true; knownPaths = new Set(); return; }
+    if (!folder) { file.replaceChildren(); file.disabled = true; knownPaths = new Set(); root.dispatchEvent(new Event("picker-updated")); return; }
     const { files } = await api("files", { query: `&category=${encodeURIComponent(categoryId)}` });
     if (id !== requestId) return;
     const staged = [...state.pending.values()].filter(entry => entry.create && entry.path.startsWith(folder));
@@ -460,6 +531,7 @@ function destinationPicker(prefix) {
     else file.replaceChildren(new Option("No files in this category", ""));
     file.disabled = !options.length;
     if (preferredPath && options.some(option => option.value === preferredPath)) file.value = preferredPath;
+    root.dispatchEvent(new Event("picker-updated"));
   }
   function read() {
     const categoryId = category.value, folder = folders.get(categoryId);
@@ -487,6 +559,7 @@ function destinationPicker(prefix) {
   return { open, read };
 }
 const destinations = { prompt: destinationPicker("prompt"), move: destinationPicker("move") };
+for (const eventName of ["change", "input", "picker-updated"]) $("prompt-destination").addEventListener(eventName, refreshPromptIdPreview);
 $("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await unlock($("admin-password").value);$("admin-password").value="";}catch(err){$("login-error").textContent=err.status===401?"Incorrect admin password.":err.message;}};
 $("logout-btn").onclick=()=>{state.pending.clear();state.files=[];state.category=null;lastCategoryId=null;lockDashboard();};
 $("refresh-btn").onclick=()=>loadFiles().catch(reportError);$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;

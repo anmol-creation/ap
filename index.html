@@ -111,7 +111,7 @@
         <div id="prompt-existing"><label for="prompt-file">Data file</label><select id="prompt-file"></select></div>
         <div id="prompt-new" class="hidden"><label for="prompt-name">New file name</label><input id="prompt-name" placeholder="Wildlife" autocomplete="off"><p class="muted small">Letters, numbers, hyphens or underscores. The .js extension is added automatically.</p></div>
       </fieldset>
-      <label for="field-id">ID</label><input id="field-id" required placeholder="unique_prompt_id">
+      <label for="field-id">ID</label><input id="field-id" readonly aria-describedby="field-id-help" placeholder="Choose a destination file"><p id="field-id-help" class="muted small">Assigned automatically from the file name and permanent. Moving a prompt keeps its ID.</p>
       <label for="field-prompt">Prompt</label><textarea id="field-prompt" rows="6" required placeholder="Write the complete prompt..."></textarea>
       <div class="form-grid"><div><label for="field-ai-image">AI image URL</label><input id="field-ai-image" type="url" placeholder="https://..."><div id="field-ai-image-preview" class="image-frame field-preview"></div></div><div><label for="field-ref-image">Reference image URL</label><input id="field-ref-image" type="url" placeholder="https://..."><div id="field-ref-image-preview" class="image-frame field-preview"></div></div></div>
       <div class="form-grid"><div><label for="field-subject">Subject</label><input id="field-subject" placeholder="Male / Female / Couple..."></div><div><label for="field-title">Title (if used)</label><input id="field-title" placeholder="Prompt title"></div></div>
