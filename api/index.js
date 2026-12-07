@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { getConfig, listGalleryFiles, getFile, commitFile } from "../lib/github.js";
-import { fileInventory, readPromptRecords, updatePromptRecords } from "../lib/prompt-files.js";
+import { createPromptFileSource, readPromptRecords, updatePromptRecords } from "../lib/prompt-files.js";
 
 const MAX_CHANGES = 20;
 
@@ -19,6 +19,22 @@ function filesInCategory(files, category) {
   if (!folder) return [];
   const prefix = `${getConfig().root}/${folder}`;
   return files.filter((file) => file.path.startsWith(prefix));
+}
+
+const NEW_FILE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+// Returns the bare name for a new data file, accepted only directly inside a category folder.
+function newFileBaseName(path) {
+  const { root } = getConfig();
+  if (!path.endsWith(".js")) throw badRequest("New files must be JavaScript files.");
+  for (const folder of Object.values(CATEGORY_FOLDERS)) {
+    if (!folder) continue;
+    const prefix = `${root}/${folder}`;
+    if (!path.startsWith(prefix)) continue;
+    const base = path.slice(prefix.length, -3);
+    if (NEW_FILE_NAME.test(base)) return base;
+  }
+  throw badRequest("New files must use a valid name inside a category folder.");
 }
 
 function authorized(req) {
@@ -54,17 +70,25 @@ async function publishChanges(changes, message) {
     throw badRequest(`Provide between 1 and ${MAX_CHANGES} file changes.`);
   }
   for (const change of changes) {
-    if (!change?.path || typeof change.content !== "string" || !change.sha) {
+    if (!change?.path || typeof change.content !== "string" || (!change.create && !change.sha)) {
       throw badRequest("Each change needs path, content and original SHA.");
+    }
+  }
+  const creates = changes.filter((change) => change.create);
+  if (creates.length) {
+    const existing = new Set((await listGalleryFiles()).map((file) => file.path));
+    for (const change of creates) {
+      newFileBaseName(change.path);
+      if (existing.has(change.path)) throw badRequest("A file with this name already exists. Choose another name.");
     }
   }
   const results = [];
   for (const change of changes) {
     try {
-      const { commit } = await commitFile({ path: change.path, content: change.content, sha: change.sha, message });
+      const { commit } = await commitFile({ path: change.path, content: change.content, sha: change.create ? undefined : change.sha, message });
       results.push({ path: change.path, commit: commit?.html_url || null });
     } catch (error) {
-      const committed = results.map((result) => result.path).join(", ") || "none";
+      const committed = results.map((result) => result.path.split("/").pop().replace(/\.js$/, "")).join(", ") || "none";
       error.message = `${error.message} Already committed: ${committed}.`;
       throw error;
     }
@@ -85,7 +109,12 @@ export default async function handler(req, res) {
     if (req.method === "GET" && action === "config") return send(res, 200, { config: getConfig() });
     if (req.method === "GET" && action === "categories") {
       const files = await listGalleryFiles();
-      const categories = Object.keys(CATEGORY_FOLDERS).map((id) => ({ id, count: filesInCategory(files, id).length }));
+      const { root } = getConfig();
+      const categories = Object.keys(CATEGORY_FOLDERS).map((id) => ({
+        id,
+        count: filesInCategory(files, id).length,
+        folder: CATEGORY_FOLDERS[id] ? `${root}/${CATEGORY_FOLDERS[id]}` : null
+      }));
       return send(res, 200, { categories });
     }
     if (req.method === "GET" && action === "files") {
@@ -94,11 +123,16 @@ export default async function handler(req, res) {
     }
     if (req.method === "GET" && action === "file") {
       const file = await getFile(url.searchParams.get("path") || "");
-      return send(res, 200, { ...file, records: fileInventory(file.content) });
+      return send(res, 200, { ...file, records: readPromptRecords(file.content) });
     }
     if (req.method === "POST" && action === "render") {
-      const { path, records } = req.body || {};
+      const { path, records, create } = req.body || {};
       if (!path || !Array.isArray(records)) throw badRequest("Path and records are required.");
+      if (create) {
+        const fileName = newFileBaseName(path);
+        if ((await listGalleryFiles()).some((file) => file.path === path)) throw badRequest("A file with this name already exists. Choose another name.");
+        return send(res, 200, { content: createPromptFileSource(fileName, records) });
+      }
       const file = await getFile(path);
       return send(res, 200, { content: updatePromptRecords(file.content, records) });
     }
