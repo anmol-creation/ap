@@ -1,31 +1,61 @@
 const $ = (id) => document.getElementById(id);
-const state = { password: sessionStorage.getItem("ac_admin_password") || "", files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
+const SESSION_KEY = "ac_admin_password";
+const SESSION_ENDED = "Your session has ended. Enter the Admin Panel password to continue.";
+const isDataFile = (file) => file.path.includes("/database/");
+// state.password is set only after the server accepts it (see unlock), so it always matches a verified session.
+const state = { password: "", files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
 async function api(action, options = {}) {
+  const password = options.password ?? state.password;
   const response = await fetch(`/api/index?action=${encodeURIComponent(action)}${options.query || ""}`, {
     method: options.method || "GET",
-    headers: { "Content-Type": "application/json", ...(state.password ? { "x-admin-password": state.password } : {}) },
+    headers: { "Content-Type": "application/json", ...(password ? { "x-admin-password": password } : {}) },
     ...(options.body ? { body: JSON.stringify(options.body) } : {})
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `Request failed (${response.status})`), { status: response.status });
   return data;
 }
 function notice(message, error = false) { $("notice").textContent = message; $("notice").classList.remove("hidden","error-notice"); if(error) $("notice").classList.add("error-notice"); }
 function connected(label) { $("connection-state").textContent = label; $("connection-state").classList.add("connected"); $("logout-btn").classList.remove("hidden"); }
+function totalPromptCount() {
+  let total = 0;
+  for (const file of state.files.filter(isDataFile)) {
+    const pending = state.pending.get(file.path);
+    const count = pending ? pending.records.length : file.recordCount;
+    if (typeof count !== "number") return "—";
+    total += count;
+  }
+  return total;
+}
 function updateStats() {
-  $("stat-files").textContent = state.files.filter(f => f.path.includes("/database/")).length;
-  $("stat-total").textContent = state.files.length ? "Open a file" : "0";
+  $("stat-files").textContent = state.files.filter(isDataFile).length;
+  $("stat-total").textContent = state.files.length ? totalPromptCount() : "—";
   $("stat-pending").textContent = state.pending.size;
   $("publish-btn").disabled = state.pending.size === 0;
   $("publish-summary").textContent = state.pending.size ? `${state.pending.size} file(s) have unpublished changes` : "No unpublished changes";
 }
-async function login(password) {
+async function unlock(password) {
+  const {config} = await api("config", {password});
   state.password = password;
-  const {config} = await api("config");
-  sessionStorage.setItem("ac_admin_password", password);
+  sessionStorage.setItem(SESSION_KEY, password);
+  showDashboard(config);
+  if (!state.files.length) await loadFiles().catch(reportError);
+}
+function showDashboard(config) {
   $("login-screen").classList.add("hidden"); $("dashboard").classList.remove("hidden");
   connected(`${config.owner}/${config.repo} · ${config.branch}`);
-  await loadFiles();
+}
+function lockDashboard(message = "") {
+  sessionStorage.removeItem(SESSION_KEY); state.password = "";
+  $("publish-dialog").close(); $("prompt-dialog").close();
+  $("dashboard").classList.add("hidden"); $("login-screen").classList.remove("hidden");
+  $("logout-btn").classList.add("hidden");
+  $("connection-state").textContent = "Not connected"; $("connection-state").classList.remove("connected");
+  $("login-error").textContent = message;
+}
+function reportError(error) {
+  if (error.status === 401) return lockDashboard(SESSION_ENDED);
+  notice(error.message, true);
 }
 async function loadFiles() {
   const {files} = await api("files"); state.files = files; renderFiles(); updateStats();
@@ -37,7 +67,7 @@ function renderFiles() {
   const list = $("file-list"); list.innerHTML = "";
   state.files.filter(f => f.path.includes("/database/")).forEach(file => {
     const b = document.createElement("button"); b.className = `file-item ${file.path === state.selectedPath ? "active" : ""}`;
-    b.textContent = file.path.split("/").pop(); b.title = file.path; b.onclick = () => selectFile(file.path).catch(e => notice(e.message,true)); list.append(b);
+    b.textContent = file.path.split("/").pop(); b.title = file.error ? `${file.path}\n${file.error}` : file.path; b.onclick = () => selectFile(file.path).catch(reportError); list.append(b);
   });
 }
 async function selectFile(path) {
@@ -92,8 +122,7 @@ function saveEditor(e){
   }catch(err){$("form-error").textContent=err.message;}
 }
 async function renderFile(path,records){
-  const res=await fetch("/api/index?action=render",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":state.password},body:JSON.stringify({path,records})});
-  const data=await res.json();if(!res.ok)throw Error(data.error||"Could not prepare source file.");return data.content;
+  const data=await api("render",{method:"POST",body:{path,records}});return data.content;
 }
 async function reviewPublish(){
   const list=$("change-files");list.innerHTML="";
@@ -109,12 +138,13 @@ async function publish(){
     $("confirm-publish").disabled=true;
     const changes=[...state.pending.values()].map(({path,sha,content})=>({path,sha,content}));
     const result=await api("publish",{method:"POST",body:{changes,message:$("commit-message").value.trim()}});
-    state.pending.clear();$("publish-dialog").close();notice(`Published ${result.results.length} file(s) to GitHub successfully.`);await loadFiles();
-  }catch(e){$("publish-error").textContent=e.message;}finally{$("confirm-publish").disabled=false;}
+    state.pending.clear();$("publish-dialog").close();notice(`Published ${result.results.length} file(s) to GitHub successfully.`);await loadFiles().catch(reportError);
+  }catch(e){if(e.status===401)return reportError(e);$("publish-error").textContent=e.message;}finally{$("confirm-publish").disabled=false;}
 }
-$("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await login($("admin-password").value);}catch(err){$("login-error").textContent=err.message;state.password="";}};
-$("logout-btn").onclick=()=>{sessionStorage.removeItem("ac_admin_password");state.password="";state.pending.clear();$("dashboard").classList.add("hidden");$("login-screen").classList.remove("hidden");$("logout-btn").classList.add("hidden");$("connection-state").textContent="Not connected";};
-$("refresh-btn").onclick=()=>loadFiles().catch(e=>notice(e.message,true));$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
+$("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await unlock($("admin-password").value);$("admin-password").value="";}catch(err){$("login-error").textContent=err.status===401?"Incorrect admin password.":err.message;}};
+$("logout-btn").onclick=()=>{state.pending.clear();state.files=[];lockDashboard();};
+$("refresh-btn").onclick=()=>loadFiles().catch(reportError);$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
 $("prompt-form").onsubmit=saveEditor;$("close-dialog").onclick=$("cancel-dialog").onclick=()=>$("prompt-dialog").close();
-$("publish-btn").onclick=()=>reviewPublish().catch(e=>notice(e.message,true));$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
-if(state.password)login(state.password).catch(()=>{sessionStorage.removeItem("ac_admin_password");state.password="";});
+$("publish-btn").onclick=()=>reviewPublish().catch(reportError);$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
+const savedPassword=sessionStorage.getItem(SESSION_KEY);
+if(savedPassword)unlock(savedPassword).catch(err=>{sessionStorage.removeItem(SESSION_KEY);$("login-error").textContent=err.status===401?"Your saved session is no longer valid. Enter the Admin Panel password.":err.message;});
