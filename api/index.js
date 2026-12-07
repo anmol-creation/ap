@@ -4,6 +4,23 @@ import { fileInventory, readPromptRecords, updatePromptRecords } from "../lib/pr
 
 const MAX_CHANGES = 20;
 
+// Each category maps to a folder under PROMPT_GALLERY_ROOT that exists in the repository; null means no folder exists yet.
+const CATEGORY_FOLDERS = {
+  image: "database/image/",
+  video: null,
+  "web-dev": "database/web-dev/",
+  "graphic-design": null,
+  other: null
+};
+
+function filesInCategory(files, category) {
+  if (!Object.hasOwn(CATEGORY_FOLDERS, category)) throw badRequest("Unknown category.");
+  const folder = CATEGORY_FOLDERS[category];
+  if (!folder) return [];
+  const prefix = `${getConfig().root}/${folder}`;
+  return files.filter((file) => file.path.startsWith(prefix));
+}
+
 function authorized(req) {
   const provided = req.headers["x-admin-password"];
   if (typeof provided !== "string") return false;
@@ -20,8 +37,7 @@ function badRequest(message) {
   return Object.assign(new Error(message), { httpStatus: 400 });
 }
 
-async function filesWithRecordCounts() {
-  const files = await listGalleryFiles();
+async function withRecordCounts(files) {
   return Promise.all(files.map(async (file) => {
     if (!file.path.includes("/database/")) return { ...file, recordCount: null };
     try {
@@ -67,7 +83,15 @@ export default async function handler(req, res) {
     const action = url.searchParams.get("action");
 
     if (req.method === "GET" && action === "config") return send(res, 200, { config: getConfig() });
-    if (req.method === "GET" && action === "files") return send(res, 200, { files: await filesWithRecordCounts() });
+    if (req.method === "GET" && action === "categories") {
+      const files = await listGalleryFiles();
+      const categories = Object.keys(CATEGORY_FOLDERS).map((id) => ({ id, count: filesInCategory(files, id).length }));
+      return send(res, 200, { categories });
+    }
+    if (req.method === "GET" && action === "files") {
+      const files = filesInCategory(await listGalleryFiles(), url.searchParams.get("category") || "");
+      return send(res, 200, { files: await withRecordCounts(files) });
+    }
     if (req.method === "GET" && action === "file") {
       const file = await getFile(url.searchParams.get("path") || "");
       return send(res, 200, { ...file, records: fileInventory(file.content) });

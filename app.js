@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = "ac_admin_password";
 const SESSION_ENDED = "Your session has ended. Enter the Admin Panel password to continue.";
-const WORKSPACE_VIEWS = ["projects-screen", "promto-screen", "gallery-screen"];
+const WORKSPACE_VIEWS = ["projects-screen", "promto-screen", "categories-screen", "gallery-screen"];
 const PROJECTS = [
   { id: "anmolcreations", name: "anmolcreations", mark: "ac", description: "Core brand and workspace files.", available: false },
   { id: "promtoengine", name: "PromtoEngine", mark: "PE", description: "Prompt gallery source records and publishing.", available: true },
@@ -12,6 +12,14 @@ const PROJECTS = [
   { id: "rider-community", name: "Rider Community", mark: "RC", description: "Community platform for riders.", available: false },
   { id: "blog", name: "Blog", mark: "BL", description: "Articles and writing.", available: false },
 ];
+const CATEGORIES = [
+  { id: "image", name: "Image", mark: "IM", description: "AI image prompt records." },
+  { id: "video", name: "Video", mark: "VD", description: "Video prompt records." },
+  { id: "web-dev", name: "Web Development", mark: "WD", description: "Buttons, cards, navbars and layouts." },
+  { id: "graphic-design", name: "Graphic Design", mark: "GD", description: "Graphic design prompt records." },
+  { id: "other", name: "Other / General", mark: "OT", description: "Prompt records not assigned to a category." }
+];
+let lastCategoryId = null;
 function showView(viewId) {
   for (const view of WORKSPACE_VIEWS) $(view).classList.toggle("hidden", view !== viewId);
 }
@@ -47,7 +55,7 @@ function renderProjects() {
 }
 const isDataFile = (file) => file.path.includes("/database/");
 // state.password is set only after the server accepts it (see unlock), so it always matches a verified session.
-const state = { password: "", files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
+const state = { password: "", category: null, files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
 async function api(action, options = {}) {
   const password = options.password ?? state.password;
   const response = await fetch(`/api/index?action=${encodeURIComponent(action)}${options.query || ""}`, {
@@ -73,17 +81,21 @@ function totalPromptCount() {
 }
 function updateStats() {
   $("stat-files").textContent = state.files.filter(isDataFile).length;
-  $("stat-total").textContent = state.files.length ? totalPromptCount() : "—";
+  $("stat-total").textContent = state.category ? totalPromptCount() : "—";
   $("stat-pending").textContent = state.pending.size;
-  $("publish-btn").disabled = state.pending.size === 0;
-  $("publish-summary").textContent = state.pending.size ? `${state.pending.size} file(s) have unpublished changes` : "No unpublished changes";
+  renderPublishStatus();
+}
+function renderPublishStatus() {
+  const hasChanges = state.pending.size > 0;
+  const summary = hasChanges ? `${state.pending.size} file(s) have unpublished changes` : "No unpublished changes";
+  for (const id of ["publish-summary", "categories-publish-summary"]) $(id).textContent = summary;
+  for (const id of ["publish-btn", "categories-publish-btn"]) $(id).disabled = !hasChanges;
 }
 async function unlock(password) {
   const {config} = await api("config", {password});
   state.password = password;
   sessionStorage.setItem(SESSION_KEY, password);
   showDashboard(config);
-  if (!state.files.length) await loadFiles().catch(reportError);
 }
 function showDashboard(config) {
   $("login-screen").classList.add("hidden");
@@ -103,17 +115,94 @@ function reportError(error) {
   notice(error.message, true);
 }
 async function loadFiles() {
-  const {files} = await api("files"); state.files = files; renderFiles(); updateStats();
+  const category = state.category;
+  if (!category) return;
+  const {files} = await api("files", {query:`&category=${encodeURIComponent(category)}`});
+  if (category !== state.category) return;
+  state.files = files; renderFiles(); updateStats();
+  if (!files.length) return showEmptyCategory();
   if (state.selectedPath && files.some(f => f.path === state.selectedPath)) await selectFile(state.selectedPath);
-  else if (files.length) await selectFile(files.find(f => f.path.includes("/database/image/"))?.path || files[0].path);
-  else notice("No matching JavaScript files found under the configured Prompt Gallery root.", true);
+  else await selectFile(files[0].path);
+}
+function showEmptyCategory() {
+  clearFileView();
+  $("prompt-list").textContent = `No prompt files are available in ${categoryName(state.category)} yet.`;
 }
 function renderFiles() {
+  const dataFiles = state.files.filter(isDataFile);
+  if (!dataFiles.length) return setFileListMessage("No files in this category.");
   const list = $("file-list"); list.innerHTML = "";
-  state.files.filter(f => f.path.includes("/database/")).forEach(file => {
+  dataFiles.forEach(file => {
     const b = document.createElement("button"); b.className = `file-item ${file.path === state.selectedPath ? "active" : ""}`;
     b.textContent = file.path.split("/").pop(); b.title = file.error ? `${file.path}\n${file.error}` : file.path; b.onclick = () => selectFile(file.path).catch(reportError); list.append(b);
   });
+}
+function categoryName(categoryId) {
+  return CATEGORIES.find(category => category.id === categoryId)?.name || "";
+}
+function setFileListMessage(message) {
+  const note = document.createElement("p");
+  note.className = "muted small";
+  note.textContent = message;
+  $("file-list").replaceChildren(note);
+}
+function clearFileView() {
+  state.current = null; state.workingRecords = []; state.originalRecords = []; state.selectedPath = "";
+  $("current-file-title").textContent = "Choose a data file";
+  $("current-file-path").textContent = "Prompt Gallery source";
+  $("add-btn").disabled = true;
+  $("prompt-list").className = "prompt-list empty-state";
+  $("prompt-list").textContent = "Select a data file from the left to view its prompts.";
+}
+function categoryCard(category, count) {
+  const selected = lastCategoryId === category.id;
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = `category-card${selected ? " is-selected" : ""}`;
+  if (selected) card.setAttribute("aria-current", "true");
+  const mark = document.createElement("span");
+  mark.className = "project-mark";
+  mark.textContent = category.mark;
+  mark.setAttribute("aria-hidden", "true");
+  const text = document.createElement("span");
+  text.className = "project-text";
+  const name = document.createElement("strong");
+  name.textContent = category.name;
+  const description = document.createElement("span");
+  description.className = "muted small";
+  description.textContent = category.description;
+  text.append(name, description);
+  const status = document.createElement("span");
+  status.className = "category-count";
+  status.textContent = count === undefined ? "Loading..." : count === 0 ? "No files" : `${count} file${count === 1 ? "" : "s"}`;
+  card.append(mark, text, status);
+  card.onclick = () => selectCategory(category.id);
+  return card;
+}
+function renderCategoryCards(counts) {
+  $("category-grid").replaceChildren(...CATEGORIES.map(category => categoryCard(category, counts.get(category.id))));
+}
+async function showCategories() {
+  showView("categories-screen");
+  renderPublishStatus();
+  renderCategoryCards(new Map());
+  const {categories} = await api("categories");
+  renderCategoryCards(new Map(categories.map(({id, count}) => [id, count])));
+}
+function selectCategory(categoryId) {
+  lastCategoryId = categoryId;
+  state.category = categoryId; state.files = []; state.selectedPath = "";
+  clearFileView();
+  setFileListMessage("Loading files...");
+  $("gallery-category-title").textContent = categoryName(categoryId);
+  showView("gallery-screen");
+  updateStats();
+  loadFiles().catch(reportError);
+}
+function backToCategories() {
+  state.category = null; state.files = []; state.selectedPath = "";
+  clearFileView();
+  showCategories().catch(reportError);
 }
 async function selectFile(path) {
   state.selectedPath = path;
@@ -263,18 +352,20 @@ async function publish(){
     $("confirm-publish").disabled=true;
     const changes=[...state.pending.values()].map(({path,sha,content})=>({path,sha,content}));
     const result=await api("publish",{method:"POST",body:{changes,message:$("commit-message").value.trim()}});
-    state.pending.clear();$("publish-dialog").close();notice(`Published ${result.results.length} file(s) to GitHub successfully.`);await loadFiles().catch(reportError);
+    state.pending.clear();renderPublishStatus();$("publish-dialog").close();notice(`Published ${result.results.length} file(s) to GitHub successfully.`);await loadFiles().catch(reportError);
   }catch(e){if(e.status===401)return reportError(e);$("publish-error").textContent=e.message;}finally{$("confirm-publish").disabled=false;}
 }
 $("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await unlock($("admin-password").value);$("admin-password").value="";}catch(err){$("login-error").textContent=err.status===401?"Incorrect admin password.":err.message;}};
-$("logout-btn").onclick=()=>{state.pending.clear();state.files=[];lockDashboard();};
+$("logout-btn").onclick=()=>{state.pending.clear();state.files=[];state.category=null;lastCategoryId=null;lockDashboard();};
 $("refresh-btn").onclick=()=>loadFiles().catch(reportError);$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
 $("prompt-form").onsubmit=saveEditor;$("close-dialog").onclick=$("cancel-dialog").onclick=()=>$("prompt-dialog").close();
 $("publish-btn").onclick=()=>reviewPublish().catch(reportError);$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
 $("field-ai-image").addEventListener("input",renderFormPreviews);$("field-ref-image").addEventListener("input",renderFormPreviews);
 $("close-viewer").onclick=()=>$("image-viewer").close();
 $("image-viewer").addEventListener("click",e=>{if(e.target===$("image-viewer"))$("image-viewer").close();});
-$("open-gallery").onclick=()=>showView("gallery-screen");
+$("open-gallery").onclick=()=>showCategories().catch(reportError);
+$("back-to-categories").onclick=backToCategories;
+$("categories-publish-btn").onclick=()=>reviewPublish().catch(reportError);
 $("back-to-promto").onclick=()=>showView("promto-screen");
 $("back-to-projects").onclick=()=>showView("projects-screen");
 renderProjects();

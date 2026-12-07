@@ -50,10 +50,22 @@
         </div>
       </section>
 
-      <section id="gallery-screen" class="hidden">
+      <section id="categories-screen" class="hidden">
         <button id="back-to-promto" class="btn ghost back-link" type="button">← Back to PromtoEngine</button>
         <div class="page-heading">
-          <div><p class="eyebrow">WORKSPACE / PROMTOENGINE</p><h1>Prompt Gallery</h1><p class="muted">Manage existing source records. Changes are not published until you approve them.</p></div>
+          <div><p class="eyebrow">WORKSPACE / PROMTOENGINE / PROMPT GALLERY</p><h1>Categories</h1><p class="muted">Choose a category to load only its prompt files from the repository.</p></div>
+        </div>
+        <div id="category-grid" class="category-grid"></div>
+        <div class="publish-bar">
+          <div><strong id="categories-publish-summary">No unpublished changes</strong><span class="muted small">Your live repository remains unchanged until you publish.</span></div>
+          <button id="categories-publish-btn" class="btn primary" disabled>Review &amp; publish</button>
+        </div>
+      </section>
+
+      <section id="gallery-screen" class="hidden">
+        <button id="back-to-categories" class="btn ghost back-link" type="button">← Back to categories</button>
+        <div class="page-heading">
+          <div><p class="eyebrow">WORKSPACE / PROMTOENGINE / PROMPT GALLERY</p><h1 id="gallery-category-title">Prompt Gallery</h1><p class="muted">Manage existing source records. Changes are not published until you approve them.</p></div>
           <button id="refresh-btn" class="btn secondary">↻ Refresh from GitHub</button>
         </div>
         <div class="stats-grid">
