@@ -331,7 +331,7 @@ async function saveEditor(e){
     const idx=$("record-index").value,old=idx===""?{}:state.workingRecords[Number(idx)],extraText=$("field-extra").value.trim(),extra=extraText?JSON.parse(extraText):{};
     if(!extra||typeof extra!=="object"||Array.isArray(extra))throw Error("Other fields must be a JSON object.");
     for(const [label,value] of [["AI image URL",$("field-ai-image").value.trim()],["Reference image URL",$("field-ref-image").value.trim()]]){if(value&&!isHttpUrl(value))throw Error(`${label} must start with http:// or https://.`);}
-    const r={...(idx===""?{createdAt:Date.now()}:old),...extra};r.id=$("field-id").value.trim();r.prompt=$("field-prompt").value.trim();
+    const r={...old,...extra};r.id=$("field-id").value.trim();r.prompt=$("field-prompt").value.trim();
     for(const [k,v] of [["ai_image",$("field-ai-image").value.trim()],["ref_image",$("field-ref-image").value.trim()],["subject",$("field-subject").value.trim()],["title",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
     const tags=$("field-tags").value.split(",").map(x=>x.trim()).filter(Boolean);if(tags.length)r.tags=tags;else delete r.tags;
     if(!r.id||!r.prompt)throw Error("ID and Prompt are required.");
