@@ -29,7 +29,29 @@
         </div>
       </section>
 
-      <section id="dashboard" class="hidden">
+      <section id="projects-screen" class="hidden">
+        <div class="page-heading">
+          <div><p class="eyebrow">WORKSPACE</p><h1>Projects</h1><p class="muted">Choose a project to manage. Projects marked Coming soon are placeholders for future work.</p></div>
+        </div>
+        <div id="project-grid" class="project-grid"></div>
+      </section>
+
+      <section id="promto-screen" class="hidden">
+        <div class="page-heading">
+          <div><p class="eyebrow">PROJECT / PROMTOENGINE</p><h1>PromtoEngine</h1><p class="muted">Select a section of this project to continue.</p></div>
+          <button id="back-to-projects" class="btn secondary" type="button">← All projects</button>
+        </div>
+        <div class="section-grid">
+          <button id="open-gallery" class="section-card" type="button">
+            <span class="project-mark" aria-hidden="true">PG</span>
+            <span class="project-text"><strong>Prompt Gallery</strong><span class="muted small">Browse, edit and publish prompt records in the PromtoEngine repository.</span></span>
+            <span class="section-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="gallery-screen" class="hidden">
+        <button id="back-to-promto" class="btn ghost back-link" type="button">← Back to PromtoEngine</button>
         <div class="page-heading">
           <div><p class="eyebrow">WORKSPACE / PROMTOENGINE</p><h1>Prompt Gallery</h1><p class="muted">Manage existing source records. Changes are not published until you approve them.</p></div>
           <button id="refresh-btn" class="btn secondary">↻ Refresh from GitHub</button>

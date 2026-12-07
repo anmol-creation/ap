@@ -1,6 +1,50 @@
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = "ac_admin_password";
 const SESSION_ENDED = "Your session has ended. Enter the Admin Panel password to continue.";
+const WORKSPACE_VIEWS = ["projects-screen", "promto-screen", "gallery-screen"];
+const PROJECTS = [
+  { id: "anmolcreations", name: "anmolcreations", mark: "ac", description: "Core brand and workspace files.", available: false },
+  { id: "promtoengine", name: "PromtoEngine", mark: "PE", description: "Prompt gallery source records and publishing.", available: true },
+  { id: "hindu-encyclopedia", name: "Hindu Encyclopedia", mark: "HE", description: "Encyclopedia entries and reference content.", available: false },
+  { id: "ut-ac", name: "UT.ac", mark: "UT", description: "University web project.", available: false },
+  { id: "portfolio", name: "Portfolio", mark: "PF", description: "Portfolio site and case studies.", available: false },
+  { id: "janmarg", name: "Janmarg", mark: "JM", description: "Janmarg project workspace.", available: false },
+  { id: "rider-community", name: "Rider Community", mark: "RC", description: "Community platform for riders.", available: false },
+  { id: "blog", name: "Blog", mark: "BL", description: "Articles and writing.", available: false },
+];
+function showView(viewId) {
+  for (const view of WORKSPACE_VIEWS) $(view).classList.toggle("hidden", view !== viewId);
+}
+function openProject(projectId) {
+  if (projectId === "promtoengine") showView("promto-screen");
+}
+function projectCard(project) {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = `project-card ${project.available ? "is-available" : "is-coming-soon"}`;
+  card.disabled = !project.available;
+  const mark = document.createElement("span");
+  mark.className = "project-mark";
+  mark.textContent = project.mark;
+  mark.setAttribute("aria-hidden", "true");
+  const text = document.createElement("span");
+  text.className = "project-text";
+  const name = document.createElement("strong");
+  name.textContent = project.name;
+  const description = document.createElement("span");
+  description.className = "muted small";
+  description.textContent = project.description;
+  text.append(name, description);
+  const status = document.createElement("span");
+  status.className = "project-status";
+  status.textContent = project.available ? "Open" : "Coming soon";
+  card.append(mark, text, status);
+  card.onclick = () => openProject(project.id);
+  return card;
+}
+function renderProjects() {
+  $("project-grid").replaceChildren(...PROJECTS.map(projectCard));
+}
 const isDataFile = (file) => file.path.includes("/database/");
 // state.password is set only after the server accepts it (see unlock), so it always matches a verified session.
 const state = { password: "", files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
@@ -42,13 +86,14 @@ async function unlock(password) {
   if (!state.files.length) await loadFiles().catch(reportError);
 }
 function showDashboard(config) {
-  $("login-screen").classList.add("hidden"); $("dashboard").classList.remove("hidden");
+  $("login-screen").classList.add("hidden");
+  showView("projects-screen");
   connected(`${config.owner}/${config.repo} · ${config.branch}`);
 }
 function lockDashboard(message = "") {
   sessionStorage.removeItem(SESSION_KEY); state.password = "";
   $("publish-dialog").close(); $("prompt-dialog").close(); $("image-viewer").close();
-  $("dashboard").classList.add("hidden"); $("login-screen").classList.remove("hidden");
+  WORKSPACE_VIEWS.forEach(view => $(view).classList.add("hidden")); $("login-screen").classList.remove("hidden");
   $("logout-btn").classList.add("hidden");
   $("connection-state").textContent = "Not connected"; $("connection-state").classList.remove("connected");
   $("login-error").textContent = message;
@@ -229,5 +274,9 @@ $("publish-btn").onclick=()=>reviewPublish().catch(reportError);$("close-publish
 $("field-ai-image").addEventListener("input",renderFormPreviews);$("field-ref-image").addEventListener("input",renderFormPreviews);
 $("close-viewer").onclick=()=>$("image-viewer").close();
 $("image-viewer").addEventListener("click",e=>{if(e.target===$("image-viewer"))$("image-viewer").close();});
+$("open-gallery").onclick=()=>showView("gallery-screen");
+$("back-to-promto").onclick=()=>showView("promto-screen");
+$("back-to-projects").onclick=()=>showView("projects-screen");
+renderProjects();
 const savedPassword=sessionStorage.getItem(SESSION_KEY);
 if(savedPassword)unlock(savedPassword).catch(err=>{sessionStorage.removeItem(SESSION_KEY);$("login-error").textContent=err.status===401?"Your saved session is no longer valid. Enter the Admin Panel password.":err.message;});
