@@ -100,6 +100,17 @@
     <form id="prompt-form" method="dialog">
       <div class="modal-head"><div><p class="eyebrow">PROMPT RECORD</p><h2 id="dialog-title">Add prompt</h2></div><button type="button" id="close-dialog" class="icon-btn">×</button></div>
       <input type="hidden" id="record-index">
+      <fieldset id="prompt-destination" class="destination-picker">
+        <legend>Save to</legend>
+        <div class="mode-toggle">
+          <label><input type="radio" name="prompt-mode" value="existing" checked> Existing file</label>
+          <label><input type="radio" name="prompt-mode" value="new"> Create new file</label>
+        </div>
+        <label for="prompt-category">Category</label>
+        <select id="prompt-category"></select>
+        <div id="prompt-existing"><label for="prompt-file">Data file</label><select id="prompt-file"></select></div>
+        <div id="prompt-new" class="hidden"><label for="prompt-name">New file name</label><input id="prompt-name" placeholder="Wildlife" autocomplete="off"><p class="muted small">Letters, numbers, hyphens or underscores. The .js extension is added automatically.</p></div>
+      </fieldset>
       <label for="field-id">ID</label><input id="field-id" required placeholder="unique_prompt_id">
       <label for="field-prompt">Prompt</label><textarea id="field-prompt" rows="6" required placeholder="Write the complete prompt..."></textarea>
       <div class="form-grid"><div><label for="field-ai-image">AI image URL</label><input id="field-ai-image" type="url" placeholder="https://..."><div id="field-ai-image-preview" class="image-frame field-preview"></div></div><div><label for="field-ref-image">Reference image URL</label><input id="field-ref-image" type="url" placeholder="https://..."><div id="field-ref-image-preview" class="image-frame field-preview"></div></div></div>
@@ -109,6 +120,26 @@
       <p class="muted small">Fields not filled above can be added in Other fields. The original record schema is preserved where possible.</p>
       <div class="modal-actions"><button type="button" id="cancel-dialog" class="btn secondary">Cancel</button><button type="submit" class="btn primary">Save locally</button></div>
       <p id="form-error" class="error"></p>
+    </form>
+  </dialog>
+
+  <dialog id="move-dialog" class="modal">
+    <form id="move-form" method="dialog">
+      <div class="modal-head"><div><p class="eyebrow">MOVE PROMPT</p><h2>Move to another file</h2></div><button type="button" id="close-move" class="icon-btn">×</button></div>
+      <p id="move-summary" class="muted small"></p>
+      <fieldset id="move-destination" class="destination-picker">
+        <legend>Destination</legend>
+        <div class="mode-toggle">
+          <label><input type="radio" name="move-mode" value="existing" checked> Existing file</label>
+          <label><input type="radio" name="move-mode" value="new"> Create new file</label>
+        </div>
+        <label for="move-category">Category</label>
+        <select id="move-category"></select>
+        <div id="move-existing"><label for="move-file">Data file</label><select id="move-file"></select></div>
+        <div id="move-new" class="hidden"><label for="move-name">New file name</label><input id="move-name" placeholder="Wildlife" autocomplete="off"><p class="muted small">Letters, numbers, hyphens or underscores. The .js extension is added automatically.</p></div>
+      </fieldset>
+      <div class="modal-actions"><button type="button" id="cancel-move" class="btn secondary">Cancel</button><button type="submit" class="btn primary">Move prompt</button></div>
+      <p id="move-error" class="error"></p>
     </form>
   </dialog>
 

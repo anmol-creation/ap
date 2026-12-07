@@ -54,6 +54,9 @@ function renderProjects() {
   $("project-grid").replaceChildren(...PROJECTS.map(projectCard));
 }
 const isDataFile = (file) => file.path.includes("/database/");
+const NEW_FILE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const displayFilePath = (path) => path.replace(/\.(js|json)$/i, "");
+const displayFileName = (path) => displayFilePath(path.split("/").pop());
 // state.password is set only after the server accepts it (see unlock), so it always matches a verified session.
 const state = { password: "", category: null, files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
 async function api(action, options = {}) {
@@ -104,7 +107,7 @@ function showDashboard(config) {
 }
 function lockDashboard(message = "") {
   sessionStorage.removeItem(SESSION_KEY); state.password = "";
-  $("publish-dialog").close(); $("prompt-dialog").close(); $("image-viewer").close();
+  $("publish-dialog").close(); $("prompt-dialog").close(); $("move-dialog").close(); $("image-viewer").close();
   WORKSPACE_VIEWS.forEach(view => $(view).classList.add("hidden")); $("login-screen").classList.remove("hidden");
   $("logout-btn").classList.add("hidden");
   $("connection-state").textContent = "Not connected"; $("connection-state").classList.remove("connected");
@@ -134,7 +137,7 @@ function renderFiles() {
   const list = $("file-list"); list.innerHTML = "";
   dataFiles.forEach(file => {
     const b = document.createElement("button"); b.className = `file-item ${file.path === state.selectedPath ? "active" : ""}`;
-    b.textContent = file.path.split("/").pop(); b.title = file.error ? `${file.path}\n${file.error}` : file.path; b.onclick = () => selectFile(file.path).catch(reportError); list.append(b);
+    b.textContent = displayFileName(file.path); b.title = file.error ? `${displayFilePath(file.path)}\n${file.error}` : displayFilePath(file.path); b.onclick = () => selectFile(file.path).catch(reportError); list.append(b);
   });
 }
 function categoryName(categoryId) {
@@ -207,14 +210,15 @@ function backToCategories() {
 async function selectFile(path) {
   state.selectedPath = path;
   const data = await api("file", {query:`&path=${encodeURIComponent(path)}`});
-  state.current = data; state.workingRecords = structuredClone(data.records); state.originalRecords = structuredClone(data.records);
-  $("current-file-title").textContent = path.split("/").pop(); $("current-file-path").textContent = path;
+  const draft = state.pending.get(path);
+  state.current = data; state.workingRecords = structuredClone(draft ? draft.records : data.records); state.originalRecords = structuredClone(data.records);
+  $("current-file-title").textContent = displayFileName(path); $("current-file-path").textContent = displayFilePath(path);
   $("add-btn").disabled = false; renderFiles(); renderPrompts(); updateStats();
 }
-function markPending() {
+function markPending(role = "") {
   const path = state.current.path;
   if (JSON.stringify(state.workingRecords) === JSON.stringify(state.originalRecords)) state.pending.delete(path);
-  else state.pending.set(path,{path,sha:state.current.sha,records:structuredClone(state.workingRecords)});
+  else state.pending.set(path,{path,sha:state.current.sha,records:structuredClone(state.workingRecords),role:role||state.pending.get(path)?.role||""});
   updateStats();
 }
 function renderPrompts() {
@@ -230,7 +234,8 @@ function renderPrompts() {
     info.className="prompt-info";info.append(h,p,m);const thumbs=document.createElement("div");thumbs.className="card-thumbs";thumbs.append(imageSlot(record.ai_image,"AI image"),imageSlot(record.ref_image,"Reference image"));const actions=document.createElement("div");actions.className="card-actions";
     const edit=document.createElement("button");edit.className="mini-btn";edit.textContent="Edit";edit.onclick=()=>openEditor(index);
     const del=document.createElement("button");del.className="mini-btn";del.textContent="Delete";del.onclick=()=>{if(confirm("Remove this prompt from the local draft? GitHub changes only after publishing.")){state.workingRecords.splice(index,1);markPending();renderPrompts();}};
-    actions.append(edit,del);card.append(info,thumbs,actions);root.append(card);
+    const move=document.createElement("button");move.className="mini-btn";move.textContent="Move";move.onclick=()=>openMoveDialog(index);
+    actions.append(edit,move,del);card.append(info,thumbs,actions);root.append(card);
   });
 }
 const IMAGE_UNAVAILABLE = "Image unavailable";
@@ -318,21 +323,29 @@ function openEditor(index=null){
   $("field-id").value=r.id||"";$("field-prompt").value=r.prompt||"";$("field-ai-image").value=r.ai_image||"";$("field-ref-image").value=r.ref_image||"";
   $("field-subject").value=r.subject||"";$("field-title").value=r.title||"";$("field-tags").value=Array.isArray(r.tags)?r.tags.join(", "):"";
   const known=["id","prompt","ai_image","ref_image","subject","title","tags"],extra=Object.fromEntries(Object.entries(r).filter(([k])=>!known.includes(k)));
-  $("field-extra").value=Object.keys(extra).length?JSON.stringify(extra,null,2):"";renderFormPreviews();$("prompt-dialog").showModal();
+  $("field-extra").value=Object.keys(extra).length?JSON.stringify(extra,null,2):"";renderFormPreviews();prepareDestination(index);$("prompt-dialog").showModal();
 }
-function saveEditor(e){
+async function saveEditor(e){
   e.preventDefault();
   try{
     const idx=$("record-index").value,old=idx===""?{}:state.workingRecords[Number(idx)],extraText=$("field-extra").value.trim(),extra=extraText?JSON.parse(extraText):{};
     if(!extra||typeof extra!=="object"||Array.isArray(extra))throw Error("Other fields must be a JSON object.");
     for(const [label,value] of [["AI image URL",$("field-ai-image").value.trim()],["Reference image URL",$("field-ref-image").value.trim()]]){if(value&&!isHttpUrl(value))throw Error(`${label} must start with http:// or https://.`);}
-    const r={...old,...extra};r.id=$("field-id").value.trim();r.prompt=$("field-prompt").value.trim();
+    const r={...(idx===""?{createdAt:Date.now()}:old),...extra};r.id=$("field-id").value.trim();r.prompt=$("field-prompt").value.trim();
     for(const [k,v] of [["ai_image",$("field-ai-image").value.trim()],["ref_image",$("field-ref-image").value.trim()],["subject",$("field-subject").value.trim()],["title",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
     const tags=$("field-tags").value.split(",").map(x=>x.trim()).filter(Boolean);if(tags.length)r.tags=tags;else delete r.tags;
     if(!r.id||!r.prompt)throw Error("ID and Prompt are required.");
-    if(state.workingRecords.some((x,i)=>x.id===r.id&&(idx===""||i!==Number(idx))))throw Error("This ID already exists in the selected file.");
-    if(idx==="")state.workingRecords.push(r);else state.workingRecords[Number(idx)]=r;
-    markPending();renderPrompts();$("prompt-dialog").close();
+    if(idx!==""){
+      if(state.workingRecords.some((x,i)=>x.id===r.id&&i!==Number(idx)))throw Error("This ID already exists in the selected file.");
+      state.workingRecords[Number(idx)]=r;markPending();
+    }else{
+      const destination=destinations.prompt.read();
+      if(destination.mode==="existing"&&destination.path===state.selectedPath){
+        if(state.workingRecords.some(x=>x.id===r.id))throw Error("This ID already exists in the selected file.");
+        state.workingRecords.push(r);markPending();
+      }else await stageRecordIn(destination,r);
+    }
+    renderPrompts();$("prompt-dialog").close();
   }catch(err){$("form-error").textContent=err.message;}
 }
 async function renderFile(path,records){
@@ -340,8 +353,9 @@ async function renderFile(path,records){
 }
 async function reviewPublish(){
   const list=$("change-files");list.innerHTML="";
-  for(const change of state.pending.values()){
-    const li=document.createElement("li");li.textContent=change.path;list.append(li);
+  for(const change of orderedPendingChanges()){
+    const li=document.createElement("li");li.textContent=displayFilePath(change.path);list.append(li);
+    if(change.create){change.content=await renderNewFile(change.path,change.records);continue;}
     const fresh=await api("file",{query:`&path=${encodeURIComponent(change.path)}`});
     change.sha=fresh.sha;change.content=await renderFile(change.path,change.records);
   }
@@ -350,11 +364,129 @@ async function reviewPublish(){
 async function publish(){
   try{
     $("confirm-publish").disabled=true;
-    const changes=[...state.pending.values()].map(({path,sha,content})=>({path,sha,content}));
+    const changes=orderedPendingChanges().map(({path,sha,content,create})=>({path,sha,content,create:Boolean(create)}));
     const result=await api("publish",{method:"POST",body:{changes,message:$("commit-message").value.trim()}});
     state.pending.clear();renderPublishStatus();$("publish-dialog").close();notice(`Published ${result.results.length} file(s) to GitHub successfully.`);await loadFiles().catch(reportError);
   }catch(e){if(e.status===401)return reportError(e);$("publish-error").textContent=e.message;}finally{$("confirm-publish").disabled=false;}
 }
+// Destinations are written to the staged draft only; GitHub changes happen only through publish.
+// Destination files are committed before move sources so a prompt is never removed before its copy is saved.
+function orderedPendingChanges() {
+  const changes = [...state.pending.values()];
+  return [...changes.filter(change => change.role !== "source"), ...changes.filter(change => change.role === "source")];
+}
+async function renderNewFile(path,records){
+  const data=await api("render",{method:"POST",body:{path,records,create:true}});return data.content;
+}
+function prepareDestination(index) {
+  $("prompt-destination").classList.toggle("hidden", index !== null);
+  if (index === null) destinations.prompt.open({ category: state.category, path: state.selectedPath }).catch(reportError);
+}
+async function stagedTarget(destination) {
+  if (destination.mode === "new") {
+    if (state.pending.has(destination.path)) throw Error("A new file with this name is already staged. Choose it from the file list.");
+    return { path: destination.path, create: true, records: [] };
+  }
+  const staged = state.pending.get(destination.path);
+  if (staged) return structuredClone(staged);
+  const file = await api("file", { query: `&path=${encodeURIComponent(destination.path)}` });
+  return { path: destination.path, sha: file.sha, records: structuredClone(file.records) };
+}
+async function stageRecordIn(destination, record) {
+  const target = await stagedTarget(destination);
+  if (target.records.some(item => item.id === record.id)) throw Error(`This ID already exists in ${displayFileName(target.path)}.`);
+  target.records.push(record);
+  state.pending.set(target.path, target);
+  updateStats();
+  notice(`Staged in ${displayFileName(target.path)}. Publish to save it to GitHub.`);
+}
+let moveIndex = null;
+function openMoveDialog(index) {
+  moveIndex = index;
+  const record = state.workingRecords[index];
+  $("move-summary").textContent = `${record.title || record.id || "Prompt"} is in ${displayFileName(state.current.path)}.`;
+  $("move-error").textContent = "";
+  destinations.move.open({ category: state.category, exclude: state.current.path }).catch(reportError);
+  $("move-dialog").showModal();
+}
+async function moveSelectedPrompt(e) {
+  e.preventDefault();
+  try {
+    const destination = destinations.move.read();
+    if (destination.mode === "existing" && destination.path === state.current.path) throw Error("Choose a different file. The prompt is already in this one.");
+    await stageRecordIn(destination, structuredClone(state.workingRecords[moveIndex]));
+    state.workingRecords.splice(moveIndex, 1);
+    markPending("source");
+    renderPrompts();
+    $("move-dialog").close();
+    notice(`Moved to ${displayFileName(destination.path)}. Publish to save both files.`);
+  } catch (err) {
+    $("move-error").textContent = err.message;
+  }
+}
+function destinationPicker(prefix) {
+  const root = $(`${prefix}-destination`), category = $(`${prefix}-category`), file = $(`${prefix}-file`), name = $(`${prefix}-name`), existingPanel = $(`${prefix}-existing`), newPanel = $(`${prefix}-new`);
+  const modeInputs = [...root.querySelectorAll(`input[name="${prefix}-mode"]`)];
+  let folders = new Map(), knownPaths = new Set(), excludedPath = "", requestId = 0;
+  const selectedMode = () => modeInputs.find(input => input.checked).value;
+  function showMode() {
+    const isNew = selectedMode() === "new";
+    existingPanel.classList.toggle("hidden", isNew);
+    newPanel.classList.toggle("hidden", !isNew);
+  }
+  async function loadCategories(preferredId) {
+    const { categories } = await api("categories");
+    folders = new Map(categories.map(item => [item.id, item.folder]));
+    category.replaceChildren(...categories.map(item => {
+      const option = new Option(item.folder ? categoryName(item.id) : `${categoryName(item.id)} (no folder yet)`, item.id);
+      option.disabled = !item.folder;
+      return option;
+    }));
+    const usable = categories.find(item => item.id === preferredId && item.folder) || categories.find(item => item.folder);
+    category.value = usable ? usable.id : "";
+  }
+  async function loadFiles(preferredPath = "") {
+    const id = ++requestId, categoryId = category.value, folder = folders.get(categoryId);
+    if (!folder) { file.replaceChildren(); file.disabled = true; knownPaths = new Set(); return; }
+    const { files } = await api("files", { query: `&category=${encodeURIComponent(categoryId)}` });
+    if (id !== requestId) return;
+    const staged = [...state.pending.values()].filter(entry => entry.create && entry.path.startsWith(folder));
+    knownPaths = new Set([...files.map(item => item.path), ...staged.map(entry => entry.path)]);
+    const options = [
+      ...files.filter(isDataFile).filter(item => item.path !== excludedPath).map(item => new Option(displayFileName(item.path), item.path)),
+      ...staged.map(entry => new Option(`${displayFileName(entry.path)} (not published)`, entry.path))
+    ];
+    if (options.length) file.replaceChildren(...options);
+    else file.replaceChildren(new Option("No files in this category", ""));
+    file.disabled = !options.length;
+    if (preferredPath && options.some(option => option.value === preferredPath)) file.value = preferredPath;
+  }
+  function read() {
+    const categoryId = category.value, folder = folders.get(categoryId);
+    if (!folder) throw Error("Choose a category that has a folder in the repository.");
+    if (selectedMode() === "existing") {
+      if (!file.value) throw Error("Choose a data file in this category.");
+      return { mode: "existing", category: categoryId, path: file.value };
+    }
+    const base = name.value.trim();
+    if (!NEW_FILE_NAME.test(base)) throw Error("New file names use letters, numbers, hyphens or underscores and start with a letter.");
+    const path = `${folder}${base}.js`;
+    if (knownPaths.has(path)) throw Error(`${base} already exists in ${categoryName(categoryId)}. Choose it from the list or pick another name.`);
+    return { mode: "new", category: categoryId, path };
+  }
+  async function open({ category: categoryId, path = "", exclude = "" }) {
+    excludedPath = exclude;
+    name.value = "";
+    modeInputs.find(input => input.value === "existing").checked = true;
+    showMode();
+    await loadCategories(categoryId);
+    await loadFiles(path);
+  }
+  modeInputs.forEach(input => input.addEventListener("change", showMode));
+  category.addEventListener("change", () => loadFiles().catch(reportError));
+  return { open, read };
+}
+const destinations = { prompt: destinationPicker("prompt"), move: destinationPicker("move") };
 $("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await unlock($("admin-password").value);$("admin-password").value="";}catch(err){$("login-error").textContent=err.status===401?"Incorrect admin password.":err.message;}};
 $("logout-btn").onclick=()=>{state.pending.clear();state.files=[];state.category=null;lastCategoryId=null;lockDashboard();};
 $("refresh-btn").onclick=()=>loadFiles().catch(reportError);$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
@@ -362,6 +494,7 @@ $("prompt-form").onsubmit=saveEditor;$("close-dialog").onclick=$("cancel-dialog"
 $("publish-btn").onclick=()=>reviewPublish().catch(reportError);$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
 $("field-ai-image").addEventListener("input",renderFormPreviews);$("field-ref-image").addEventListener("input",renderFormPreviews);
 $("close-viewer").onclick=()=>$("image-viewer").close();
+$("move-form").onsubmit=moveSelectedPrompt;$("close-move").onclick=$("cancel-move").onclick=()=>$("move-dialog").close();
 $("image-viewer").addEventListener("click",e=>{if(e.target===$("image-viewer"))$("image-viewer").close();});
 $("open-gallery").onclick=()=>showCategories().catch(reportError);
 $("back-to-categories").onclick=backToCategories;
