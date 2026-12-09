@@ -227,15 +227,18 @@ function renderPrompts() {
   if(!rows.length){root.className="prompt-list empty-state";root.textContent=state.workingRecords.length?"No matching prompts.":"No prompts in this file yet.";return;}
   root.className="prompt-list";
   rows.forEach(({record,index})=>{
-    const card=document.createElement("article");card.className="prompt-card";
-    const info=document.createElement("div"),h=document.createElement("h3"),p=document.createElement("p"),m=document.createElement("div");
-    h.textContent=record.title||record.id||`Prompt ${index+1}`;p.textContent=record.prompt||"(No prompt text field)";
-    m.className="prompt-meta";m.textContent=[record.id?`ID: ${record.id}`:"",record.subject||"",Array.isArray(record.tags)?record.tags.join(", "):""].filter(Boolean).join(" · ");
-    info.className="prompt-info";info.append(h,p,m);const thumbs=document.createElement("div");thumbs.className="card-thumbs";thumbs.append(imageSlot(record.ai_image,"AI image"),imageSlot(record.ref_image,"Reference image"));const actions=document.createElement("div");actions.className="card-actions";
+    const card=document.createElement("article");card.className="prompt-row";
+    const info=document.createElement("div");info.className="prompt-row-info";
+    const h=document.createElement("h3"),idLine=document.createElement("p"),actions=document.createElement("div");
+    h.textContent=record.title||record.id||`Prompt ${index+1}`;idLine.className="prompt-row-id";idLine.textContent=record.id?`ID: ${record.id}`:"ID not assigned";
+    actions.className="prompt-row-actions";
     const edit=document.createElement("button");edit.className="mini-btn";edit.textContent="Edit";edit.onclick=()=>openEditor(index);
     const del=document.createElement("button");del.className="mini-btn";del.textContent="Delete";del.onclick=()=>{if(confirm("Remove this prompt from the local draft? GitHub changes only after publishing.")){state.workingRecords.splice(index,1);markPending();renderPrompts();}};
     const move=document.createElement("button");move.className="mini-btn";move.textContent="Move";move.onclick=()=>openMoveDialog(index);
-    actions.append(edit,move,del);card.append(info,thumbs,actions);root.append(card);
+    actions.append(edit,move,del);info.append(h,idLine,actions);
+    const thumb=document.createElement("div");thumb.className="prompt-row-thumb";
+    const frame=document.createElement("div");frame.className="image-frame";fillImageFrame(frame,record.ai_image,"AI image");thumb.append(frame);
+    card.append(info,thumb);root.append(card);
   });
 }
 const IMAGE_UNAVAILABLE = "Image unavailable";
@@ -289,17 +292,6 @@ function fillImageFrame(frame, rawValue, label) {
   open.append(image);
   frame.append(open);
 }
-function imageSlot(value, label) {
-  const slot = document.createElement("figure");
-  slot.className = "image-slot";
-  const frame = document.createElement("div");
-  frame.className = "image-frame";
-  fillImageFrame(frame, value, label);
-  const caption = document.createElement("figcaption");
-  caption.textContent = label;
-  slot.append(frame, caption);
-  return slot;
-}
 function renderFormPreviews() {
   fillImageFrame($("field-ai-image-preview"), $("field-ai-image").value, "AI image");
   fillImageFrame($("field-ref-image-preview"), $("field-ref-image").value, "Reference image");
@@ -333,7 +325,7 @@ async function saveEditor(e){
     const idx=$("record-index").value,old=idx===""?{}:state.workingRecords[Number(idx)],extraText=$("field-extra").value.trim(),extra=extraText?JSON.parse(extraText):{};
     if(!extra||typeof extra!=="object"||Array.isArray(extra))throw Error("Other fields must be a JSON object.");
     for(const [label,value] of [["AI image URL",$("field-ai-image").value.trim()],["Reference image URL",$("field-ref-image").value.trim()]]){if(value&&!isHttpUrl(value))throw Error(`${label} must start with http:// or https://.`);}
-    const r={...old,...extra};r.prompt=$("field-prompt").value.trim();
+    const r={...old,...extra};if(idx!=="")r.id=old.id;r.prompt=$("field-prompt").value.trim();
     for(const [k,v] of [["ai_image",$("field-ai-image").value.trim()],["ref_image",$("field-ref-image").value.trim()],["subject",$("field-subject").value.trim()],["title",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
     const tags=$("field-tags").value.split(",").map(x=>x.trim()).filter(Boolean);if(tags.length)r.tags=tags;else delete r.tags;
     if(!r.prompt)throw Error("Prompt is required.");
