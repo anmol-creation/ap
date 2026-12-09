@@ -236,10 +236,86 @@ function renderPrompts() {
     const del=document.createElement("button");del.className="mini-btn";del.textContent="Delete";del.onclick=()=>{if(confirm("Remove this prompt from the local draft? GitHub changes only after publishing.")){state.workingRecords.splice(index,1);markPending();renderPrompts();}};
     const move=document.createElement("button");move.className="mini-btn";move.textContent="Move";move.onclick=()=>openMoveDialog(index);
     actions.append(edit,move,del);info.append(h,idLine,actions);
+    if(isCodeCategory(state.category)){card.classList.add("code-row");card.append(info,...codePanel(record));root.append(card);return;}
     const thumb=document.createElement("div");thumb.className="prompt-row-thumb";
     const frame=document.createElement("div");frame.className="image-frame";fillImageFrame(frame,record.ai_image,"AI image");thumb.append(frame);
     card.append(info,thumb);root.append(card);
   });
+}
+const CODE_CATEGORY = "web-dev";
+const isCodeCategory = (categoryId) => categoryId === CODE_CATEGORY;
+const EMPTY_PREVIEW_DOCUMENT = '<!doctype html><html><body style="font:14px sans-serif;margin:16px">No code to preview yet.</body></html>';
+const TAILWIND_BROWSER_SCRIPT = '<script src="https://cdn.tailwindcss.com"></script>';
+const CODE_TOKEN = /(<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|\/\/[^\n]*)|(<\/?[A-Za-z][^\s/>]*)|("[^"\n]*"|'[^'\n]*')/g;
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+function highlightCode(code) {
+  let html = "", last = 0;
+  for (const match of code.matchAll(CODE_TOKEN)) {
+    html += escapeHtml(code.slice(last, match.index));
+    const kind = match[1] ? "comment" : match[2] ? "tag" : "string";
+    html += `<span class="tok-${kind}">${escapeHtml(match[0])}</span>`;
+    last = match.index + match[0].length;
+  }
+  return html + escapeHtml(code.slice(last));
+}
+function buildPreviewDocument(code, css = "") {
+  const text = typeof code === "string" ? code : "";
+  if (!text.trim()) return EMPTY_PREVIEW_DOCUMENT;
+  const styles = css && css.trim() ? `<style>${css}</style>` : "";
+  if (/<!doctype|<html[\s>]/i.test(text)) return `${text}${styles}`;
+  return `<!doctype html><html><head><meta charset="utf-8">${TAILWIND_BROWSER_SCRIPT}${styles}</head><body>${text}</body></html>`;
+}
+function setCodePreview(frame, code, css) {
+  frame.srcdoc = buildPreviewDocument(code, css);
+}
+function codePreviewFrame(title) {
+  const frame = document.createElement("iframe");
+  frame.className = "code-preview-frame";
+  frame.title = `Live preview of ${title}`;
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.loading = "lazy";
+  return frame;
+}
+function codePanel(record) {
+  const frame = codePreviewFrame(record.title || record.id || "prompt");
+  setCodePreview(frame, record.html, record.css);
+  const details = document.createElement("details");
+  details.className = "code-details";
+  const summary = document.createElement("summary");
+  summary.textContent = "Code";
+  const block = document.createElement("pre");
+  block.className = "code-block";
+  const code = document.createElement("code");
+  if (typeof record.html === "string" && record.html.trim()) code.innerHTML = highlightCode(record.html);
+  else code.textContent = "No code saved for this prompt.";
+  block.append(code);
+  details.append(summary, block);
+  return [frame, details];
+}
+let editorCss = "";
+let codePreviewTimer = 0;
+function editorIsCodeRecord() {
+  return isCodeCategory($("record-index").value === "" ? $("prompt-category").value : state.category);
+}
+function syncEditorMode() {
+  const codeRecord = editorIsCodeRecord();
+  $("image-fields").classList.toggle("hidden", codeRecord);
+  $("code-fields").classList.toggle("hidden", !codeRecord);
+}
+function syncCodeScroll() {
+  const editor = $("field-html"), highlight = $("field-html-highlight");
+  highlight.scrollTop = editor.scrollTop;
+  highlight.scrollLeft = editor.scrollLeft;
+}
+function updateCodeHighlight() {
+  $("field-html-highlight").innerHTML = `${highlightCode($("field-html").value)}\n`;
+  syncCodeScroll();
+}
+function scheduleEditorPreview() {
+  clearTimeout(codePreviewTimer);
+  codePreviewTimer = setTimeout(() => setCodePreview($("field-html-preview"), $("field-html").value, editorCss), 300);
 }
 const IMAGE_UNAVAILABLE = "Image unavailable";
 function isHttpUrl(value) {
@@ -314,8 +390,8 @@ function openEditor(index=null){
   const r=index===null?{}:state.workingRecords[index];$("dialog-title").textContent=index===null?"Add prompt":"Edit prompt";
   $("field-id").value=r.id||"";$("field-prompt").value=r.prompt||"";$("field-ai-image").value=r.ai_image||"";$("field-ref-image").value=r.ref_image||"";
   $("field-subject").value=r.subject||"";$("field-title").value=r.title||"";$("field-tags").value=Array.isArray(r.tags)?r.tags.join(", "):"";
-  const known=["id","prompt","ai_image","ref_image","subject","title","tags"],extra=Object.fromEntries(Object.entries(r).filter(([k])=>!known.includes(k)));
-  $("field-extra").value=Object.keys(extra).length?JSON.stringify(extra,null,2):"";renderFormPreviews();prepareDestination(index);$("prompt-dialog").showModal();
+  const known=["id","prompt","ai_image","ref_image","subject","title","tags",...(isCodeCategory(state.category)?["html","css"]:[])],extra=Object.fromEntries(Object.entries(r).filter(([k])=>!known.includes(k)));
+  $("field-extra").value=Object.keys(extra).length?JSON.stringify(extra,null,2):"";$("field-html").value=r.html||"";editorCss=typeof r.css==="string"?r.css:"";updateCodeHighlight();setCodePreview($("field-html-preview"),$("field-html").value,editorCss);renderFormPreviews();prepareDestination(index);syncEditorMode();$("prompt-dialog").showModal();
 }
 async function saveEditor(e){
   e.preventDefault();
@@ -324,10 +400,13 @@ async function saveEditor(e){
   try{
     const idx=$("record-index").value,old=idx===""?{}:state.workingRecords[Number(idx)],extraText=$("field-extra").value.trim(),extra=extraText?JSON.parse(extraText):{};
     if(!extra||typeof extra!=="object"||Array.isArray(extra))throw Error("Other fields must be a JSON object.");
-    for(const [label,value] of [["AI image URL",$("field-ai-image").value.trim()],["Reference image URL",$("field-ref-image").value.trim()]]){if(value&&!isHttpUrl(value))throw Error(`${label} must start with http:// or https://.`);}
+    const codeRecord=editorIsCodeRecord();
+    const imageFields=codeRecord?[]:[["ai_image","AI image URL",$("field-ai-image").value.trim()],["ref_image","Reference image URL",$("field-ref-image").value.trim()]];
+    for(const [,label,value] of imageFields){if(value&&!isHttpUrl(value))throw Error(`${label} must start with http:// or https://.`);}
     const r={...old,...extra};if(idx!=="")r.id=old.id;r.prompt=$("field-prompt").value.trim();
-    for(const [k,v] of [["ai_image",$("field-ai-image").value.trim()],["ref_image",$("field-ref-image").value.trim()],["subject",$("field-subject").value.trim()],["title",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
+    for(const [k,,v] of [...imageFields,["subject","",$("field-subject").value.trim()],["title","",$("field-title").value.trim()]]){if(v)r[k]=v;else delete r[k];}
     const tags=$("field-tags").value.split(",").map(x=>x.trim()).filter(Boolean);if(tags.length)r.tags=tags;else delete r.tags;
+    if(codeRecord){const html=$("field-html").value;if(!html.trim())throw Error("Code is required for Web Development prompts.");r.html=html;}
     if(!r.prompt)throw Error("Prompt is required.");
     if(idx!==""){
       state.workingRecords[Number(idx)]=r;markPending();
@@ -551,13 +630,14 @@ function destinationPicker(prefix) {
   return { open, read };
 }
 const destinations = { prompt: destinationPicker("prompt"), move: destinationPicker("move") };
-for (const eventName of ["change", "input", "picker-updated"]) $("prompt-destination").addEventListener(eventName, refreshPromptIdPreview);
+for (const eventName of ["change", "input", "picker-updated"]) $("prompt-destination").addEventListener(eventName, () => { refreshPromptIdPreview(); syncEditorMode(); });
 $("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await unlock($("admin-password").value);$("admin-password").value="";}catch(err){$("login-error").textContent=err.status===401?"Incorrect admin password.":err.message;}};
 $("logout-btn").onclick=()=>{state.pending.clear();state.files=[];state.category=null;lastCategoryId=null;lockDashboard();};
 $("refresh-btn").onclick=()=>loadFiles().catch(reportError);$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
 $("prompt-form").onsubmit=saveEditor;$("close-dialog").onclick=$("cancel-dialog").onclick=()=>$("prompt-dialog").close();
 $("publish-btn").onclick=()=>reviewPublish().catch(reportError);$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
 $("field-ai-image").addEventListener("input",renderFormPreviews);$("field-ref-image").addEventListener("input",renderFormPreviews);
+$("field-html").addEventListener("input",()=>{updateCodeHighlight();scheduleEditorPreview();});$("field-html").addEventListener("scroll",syncCodeScroll);
 $("close-viewer").onclick=()=>$("image-viewer").close();
 $("move-form").onsubmit=moveSelectedPrompt;$("close-move").onclick=$("cancel-move").onclick=()=>$("move-dialog").close();
 $("image-viewer").addEventListener("click",e=>{if(e.target===$("image-viewer"))$("image-viewer").close();});
