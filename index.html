@@ -47,6 +47,43 @@
             <span class="project-text"><strong>Prompt Gallery</strong><span class="muted small">Browse, edit and publish prompt records in the PromtoEngine repository.</span></span>
             <span class="section-arrow" aria-hidden="true">→</span>
           </button>
+          <button id="open-visual-guide" class="section-card" type="button">
+            <span class="project-mark" aria-hidden="true">VG</span>
+            <span class="project-text"><strong>Visual Guide Edits</strong><span class="muted small">Review Image Visual Guide cards and publish approved image URL changes.</span></span>
+            <span class="section-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="visual-categories-screen" class="hidden">
+        <button id="back-to-promto-from-visual" class="btn ghost back-link" type="button">← Back to PromtoEngine</button>
+        <div class="page-heading">
+          <div><p class="eyebrow">WORKSPACE / PROMTOENGINE / VISUAL GUIDE EDITS</p><h1>Categories</h1><p class="muted">Image Visual Guide editing is available. Other categories are reserved for a later phase.</p></div>
+        </div>
+        <div id="visual-category-grid" class="category-grid"></div>
+      </section>
+
+      <section id="visual-guide-screen" class="hidden">
+        <button id="back-to-visual-categories" class="btn ghost back-link" type="button">← Back to categories</button>
+        <div class="page-heading">
+          <div><p class="eyebrow">WORKSPACE / PROMTOENGINE / IMAGE VISUAL GUIDE</p><h1>Image Visual Guide</h1><p class="muted">Edit existing guide cards. Drafts stay local until you review and publish to the feature branch.</p></div>
+          <button id="visual-refresh-btn" class="btn secondary" type="button">↻ Refresh registry</button>
+        </div>
+        <div class="visual-guide-meta"><span id="visual-guide-source" class="muted small">Loading registry…</span><span id="visual-guide-count" class="category-count"></span></div>
+        <div id="visual-guide-notice" class="notice hidden" role="status"></div>
+        <div class="visual-toolbar">
+          <input id="visual-search" class="search" type="search" placeholder="Search image cards…" aria-label="Search Image Visual Guide cards">
+          <select id="visual-section-filter" aria-label="Filter by guide section"><option value="">All sections</option></select>
+        </div>
+        <div id="visual-card-grid" class="visual-card-grid"></div>
+        <nav class="visual-pagination" aria-label="Image Visual Guide pages">
+          <button id="visual-page-prev" class="btn secondary" type="button">Previous</button>
+          <span id="visual-page-summary" class="muted small" aria-live="polite"></span>
+          <button id="visual-page-next" class="btn secondary" type="button">Next</button>
+        </nav>
+        <div class="publish-bar">
+          <div><strong id="visual-publish-summary">No unpublished image changes</strong><span class="muted small">Only the Image Visual Guide registry will be updated.</span></div>
+          <button id="visual-review-btn" class="btn primary" type="button" disabled>Review &amp; publish</button>
         </div>
       </section>
 
@@ -161,6 +198,27 @@
     <div class="warning-box">Publishing writes to the configured PromtoEngine branch. Make sure the selected records and file list are correct.</div>
     <div class="modal-actions"><button id="cancel-publish" class="btn secondary">Go back</button><button id="confirm-publish" class="btn danger">Confirm publish to GitHub</button></div>
     <p id="publish-error" class="error"></p>
+  </dialog>
+  <dialog id="visual-edit-dialog" class="modal visual-edit-modal" aria-labelledby="visual-edit-title">
+    <form id="visual-edit-form">
+      <div class="modal-head"><div><p class="eyebrow">IMAGE VISUAL GUIDE</p><h2 id="visual-edit-title">Edit image card</h2></div><button type="button" id="close-visual-edit" class="icon-btn" aria-label="Close editor">×</button></div>
+      <p id="visual-edit-context" class="muted small"></p>
+      <label for="visual-url">Cloudinary image URL</label>
+      <input id="visual-url" type="url" inputmode="url" autocomplete="url" placeholder="https://res.cloudinary.com/.../image/upload/..." required>
+      <p class="muted small">Use an HTTPS Cloudinary delivery URL. The preview must load before the draft can be saved.</p>
+      <div id="visual-edit-preview" class="visual-edit-preview" aria-live="polite"><span class="muted small">Image preview</span></div>
+      <p id="visual-edit-error" class="error" role="alert"></p>
+      <div class="modal-actions"><button type="button" id="cancel-visual-edit" class="btn secondary">Cancel</button><button type="submit" id="save-visual-edit" class="btn primary">Save locally</button></div>
+    </form>
+  </dialog>
+  <dialog id="visual-publish-dialog" class="modal">
+    <div class="modal-head"><div><p class="eyebrow">FINAL CHECK</p><h2>Publish image changes</h2></div><button type="button" id="close-visual-publish" class="icon-btn" aria-label="Close publish review">×</button></div>
+    <p id="visual-publish-target" class="muted"></p>
+    <ul id="visual-change-list" class="change-files"></ul>
+    <label for="visual-commit-message">Commit message</label><input id="visual-commit-message" value="Update Image Visual Guide images from ac Admin Panel">
+    <div class="warning-box">This will update only <code>pages/image/simple/js/visual-guide/image-registry.js</code> on the feature branch. The repository default branch is protected from this workflow.</div>
+    <div class="modal-actions"><button type="button" id="cancel-visual-publish" class="btn secondary">Go back</button><button type="button" id="confirm-visual-publish" class="btn danger">Confirm publish</button></div>
+    <p id="visual-publish-error" class="error" role="alert"></p>
   </dialog>
   <dialog id="image-viewer" class="image-viewer" aria-labelledby="viewer-label">
     <div class="viewer-panel">
