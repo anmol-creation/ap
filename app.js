@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = "ac_admin_password";
 const SESSION_ENDED = "Your session has ended. Enter the Admin Panel password to continue.";
-const WORKSPACE_VIEWS = ["projects-screen", "promto-screen", "categories-screen", "gallery-screen"];
+const WORKSPACE_VIEWS = ["projects-screen", "promto-screen", "visual-categories-screen", "visual-guide-screen", "categories-screen", "gallery-screen"];
 const PROJECTS = [
   { id: "anmolcreations", name: "anmolcreations", mark: "ac", description: "Core brand and workspace files.", available: false },
   { id: "promtoengine", name: "PromtoEngine", mark: "PE", description: "Prompt gallery source records and publishing.", available: true },
@@ -59,6 +59,8 @@ const displayFilePath = (path) => path.replace(/\.(js|json)$/i, "");
 const displayFileName = (path) => displayFilePath(path.split("/").pop());
 // state.password is set only after the server accepts it (see unlock), so it always matches a verified session.
 const state = { password: "", category: null, files: [], selectedPath: "", current: null, workingRecords: [], originalRecords: [], pending: new Map() };
+const visualGuideState = { entries: [], sha: "", branch: "", path: "", pending: new Map(), editingId: "", page: 0 };
+const VISUAL_GUIDE_PAGE_SIZE = 48;
 async function api(action, options = {}) {
   const password = options.password ?? state.password;
   const response = await fetch(`/api/index?action=${encodeURIComponent(action)}${options.query || ""}`, {
@@ -107,7 +109,7 @@ function showDashboard(config) {
 }
 function lockDashboard(message = "") {
   sessionStorage.removeItem(SESSION_KEY); state.password = "";
-  $("publish-dialog").close(); $("prompt-dialog").close(); $("move-dialog").close(); $("image-viewer").close();
+  $("publish-dialog").close(); $("prompt-dialog").close(); $("move-dialog").close(); $("image-viewer").close(); $("visual-edit-dialog").close(); $("visual-publish-dialog").close();
   WORKSPACE_VIEWS.forEach(view => $(view).classList.add("hidden")); $("login-screen").classList.remove("hidden");
   $("logout-btn").classList.add("hidden");
   $("connection-state").textContent = "Not connected"; $("connection-state").classList.remove("connected");
@@ -157,6 +159,283 @@ function clearFileView() {
   $("prompt-list").className = "prompt-list empty-state";
   $("prompt-list").textContent = "Select a data file from the left to view its prompts.";
 }
+const VISUAL_GUIDE_CATEGORIES = [
+  { id: "image", name: "Image", mark: "IM", available: true, description: "Edit Image Visual Guide cards and publish approved image URLs." },
+  { id: "video", name: "Video", mark: "VD", available: false, description: "Video Visual Guide management is coming soon." },
+  { id: "web-dev", name: "Web Development", mark: "WD", available: false, description: "Web Development Visual Guide management is coming soon." },
+  { id: "graphic-design", name: "Graphic Design", mark: "GD", available: false, description: "Graphic Design Visual Guide management is coming soon." },
+  { id: "other", name: "Other / General", mark: "OT", available: false, description: "Other Visual Guide management is coming soon." }
+];
+
+function showVisualCategories() {
+  showView("visual-categories-screen");
+  const cards = VISUAL_GUIDE_CATEGORIES.map((category) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `category-card${category.available ? " is-available" : " is-coming-soon"}`;
+    card.disabled = !category.available;
+    const mark = document.createElement("span");
+    mark.className = "project-mark";
+    mark.textContent = category.mark;
+    mark.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "project-text";
+    const name = document.createElement("strong");
+    name.textContent = category.name;
+    const description = document.createElement("span");
+    description.className = "muted small";
+    description.textContent = category.description;
+    text.append(name, description);
+    const status = document.createElement("span");
+    status.className = "category-count";
+    status.textContent = category.available ? "Open" : "Coming soon";
+    card.append(mark, text, status);
+    if (category.available) card.onclick = () => loadVisualGuide().catch(reportVisualGuideError);
+    return card;
+  });
+  $("visual-category-grid").replaceChildren(...cards);
+}
+
+function visualGuideError(message, isError = false) {
+  const notice = $("visual-guide-notice");
+  notice.textContent = message;
+  notice.classList.remove("hidden");
+  notice.classList.toggle("error-notice", isError);
+}
+
+function reportVisualGuideError(error) {
+  if (error.status === 401) return lockDashboard(SESSION_ENDED);
+  visualGuideError(error.message || "Unable to load the Image Visual Guide.", true);
+}
+
+async function loadVisualGuide() {
+  showView("visual-guide-screen");
+  $("visual-guide-notice").classList.add("hidden");
+  $("visual-card-grid").replaceChildren();
+  $("visual-guide-source").textContent = "Loading registry…";
+  const data = await api("visual-guide");
+  visualGuideState.entries = data.entries;
+  visualGuideState.sha = data.sha;
+  visualGuideState.branch = data.branch;
+  visualGuideState.path = data.path;
+  visualGuideState.pending.clear();
+  visualGuideState.page = 0;
+  const sections = [...new Set(data.entries.map((entry) => entry.section))].sort((a, b) => a.localeCompare(b));
+  const filter = $("visual-section-filter");
+  const previousFilter = filter.value;
+  filter.replaceChildren(new Option("All sections", ""), ...sections.map((section) => new Option(section, section)));
+  if (sections.includes(previousFilter)) filter.value = previousFilter;
+  $("visual-guide-source").textContent = `${data.path} · ${data.branch}`;
+  renderVisualGuideCards();
+}
+
+function safeVisualImageUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function renderVisualGuideCards() {
+  const query = $("visual-search").value.trim().toLowerCase();
+  const selectedSection = $("visual-section-filter").value;
+  const matchingEntries = visualGuideState.entries.filter((entry) =>
+    (!selectedSection || entry.section === selectedSection) &&
+    (!query || `${entry.title} ${entry.key} ${entry.section} ${entry.id}`.toLowerCase().includes(query))
+  );
+  const pageCount = Math.max(1, Math.ceil(matchingEntries.length / VISUAL_GUIDE_PAGE_SIZE));
+  visualGuideState.page = Math.min(visualGuideState.page, pageCount - 1);
+  const pageStart = visualGuideState.page * VISUAL_GUIDE_PAGE_SIZE;
+  const entries = matchingEntries.slice(pageStart, pageStart + VISUAL_GUIDE_PAGE_SIZE);
+  const cards = entries.map((entry) => {
+    const card = document.createElement("article");
+    card.className = `visual-card${visualGuideState.pending.has(entry.id) ? " is-pending" : ""}`;
+    const frame = document.createElement("div");
+    frame.className = "visual-card-image";
+    const imageUrl = safeVisualImageUrl(visualGuideState.pending.get(entry.id) || entry.url);
+    if (imageUrl) {
+      const image = document.createElement("img");
+      image.src = imageUrl;
+      image.alt = entry.title;
+      image.loading = "lazy";
+      image.referrerPolicy = "no-referrer";
+      image.onerror = () => { frame.replaceChildren(Object.assign(document.createElement("span"), { className: "image-error-badge", textContent: "Image unavailable" })); };
+      frame.append(image);
+    } else {
+      const unavailable = document.createElement("span");
+      unavailable.className = "muted small";
+      unavailable.textContent = "Image unavailable";
+      frame.append(unavailable);
+    }
+    const content = document.createElement("div");
+    content.className = "visual-card-content";
+    const title = document.createElement("strong");
+    title.textContent = entry.title;
+    const section = document.createElement("span");
+    section.className = "muted small";
+    section.textContent = entry.section;
+    const id = document.createElement("code");
+    id.textContent = entry.id;
+    const source = document.createElement("a");
+    source.className = "visual-source-url";
+    source.href = imageUrl || "#";
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    source.textContent = visualGuideState.pending.get(entry.id) || entry.url;
+    source.setAttribute("aria-label", `Open image source for ${entry.title}`);
+    const meta = document.createElement("div");
+    meta.className = "visual-card-meta";
+    const kind = document.createElement("span");
+    kind.className = "category-count";
+    kind.textContent = entry.kind === "generated" ? "Generated card" : entry.kind === "thumb" ? "Thumbnail" : entry.kind === "item" ? "Option card" : "Guide image";
+    const status = document.createElement("span");
+    status.className = "visual-card-status";
+    status.textContent = visualGuideState.pending.has(entry.id) ? "Draft" : "Published";
+    meta.append(kind, status);
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "btn secondary visual-edit-button";
+    edit.textContent = "Replace image";
+    edit.onclick = () => openVisualEditor(entry.id);
+    content.append(title, section, id, source, meta, edit);
+    card.append(frame, content);
+    return card;
+  });
+  $("visual-card-grid").replaceChildren(...cards);
+  $("visual-guide-count").textContent = `${matchingEntries.length} card${matchingEntries.length === 1 ? "" : "s"}`;
+  const rangeStart = matchingEntries.length ? pageStart + 1 : 0;
+  const rangeEnd = Math.min(pageStart + entries.length, matchingEntries.length);
+  $("visual-page-summary").textContent = `Page ${visualGuideState.page + 1} of ${pageCount} · Showing ${rangeStart}–${rangeEnd}`;
+  $("visual-page-prev").disabled = visualGuideState.page === 0;
+  $("visual-page-next").disabled = visualGuideState.page >= pageCount - 1;
+  const pendingCount = visualGuideState.pending.size;
+  $("visual-publish-summary").textContent = pendingCount ? `${pendingCount} image change${pendingCount === 1 ? "" : "s"} saved locally` : "No unpublished image changes";
+  $("visual-review-btn").disabled = !pendingCount;
+}
+
+function cloudinaryImageUrl(value) {
+  try {
+    const url = new URL(value);
+    return value.length <= 2048 && url.protocol === "https:" && url.hostname === "res.cloudinary.com" && !url.username && !url.password && !url.hash && /^\/[A-Za-z0-9_-]+\/image\/upload\//.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function previewVisualImage(value) {
+  const preview = $("visual-edit-preview");
+  preview.replaceChildren();
+  if (!cloudinaryImageUrl(value)) {
+    preview.textContent = "Enter an HTTPS Cloudinary delivery URL to preview.";
+    preview.classList.add("is-invalid");
+    return;
+  }
+  preview.classList.remove("is-invalid");
+  const image = document.createElement("img");
+  image.alt = "Replacement image preview";
+  image.referrerPolicy = "no-referrer";
+  image.onload = () => { if (image.naturalWidth > 0) preview.classList.add("is-loaded"); };
+  image.onerror = () => { preview.classList.remove("is-loaded"); preview.textContent = "This URL did not load an image. Check the Cloudinary URL and try again."; preview.classList.add("is-invalid"); };
+  image.src = value;
+  preview.append(image);
+}
+
+function openVisualEditor(id) {
+  const entry = visualGuideState.entries.find((item) => item.id === id);
+  if (!entry) return;
+  visualGuideState.editingId = id;
+  $("visual-edit-title").textContent = entry.title;
+  $("visual-edit-context").textContent = `${entry.section} · ${id}`;
+  $("visual-edit-error").textContent = "";
+  $("visual-url").value = visualGuideState.pending.get(id) || entry.url;
+  previewVisualImage($("visual-url").value);
+  $("visual-edit-dialog").showModal();
+}
+
+function checkVisualImageLoaded(value) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    const timeout = setTimeout(() => { image.src = ""; resolve(false); }, 10000);
+    image.onload = () => { clearTimeout(timeout); resolve(image.naturalWidth > 0); };
+    image.onerror = () => { clearTimeout(timeout); resolve(false); };
+    image.referrerPolicy = "no-referrer";
+    image.src = value;
+  });
+}
+
+async function saveVisualImage(event) {
+  event.preventDefault();
+  const id = visualGuideState.editingId;
+  const entry = visualGuideState.entries.find((item) => item.id === id);
+  const url = $("visual-url").value.trim();
+  const error = $("visual-edit-error");
+  error.textContent = "";
+  if (!entry || !cloudinaryImageUrl(url)) {
+    error.textContent = "Use an HTTPS Cloudinary delivery URL from res.cloudinary.com.";
+    return;
+  }
+  const saveButton = $("save-visual-edit");
+  saveButton.disabled = true;
+  saveButton.textContent = "Checking image…";
+  const loaded = await checkVisualImageLoaded(url);
+  saveButton.disabled = false;
+  saveButton.textContent = "Save locally";
+  if (!loaded) {
+    error.textContent = "The image could not be loaded. Check that the Cloudinary URL is public and points to an image.";
+    return;
+  }
+  if (url === entry.url) visualGuideState.pending.delete(id);
+  else visualGuideState.pending.set(id, url);
+  $("visual-edit-dialog").close();
+  renderVisualGuideCards();
+}
+
+function reviewVisualGuidePublish() {
+  const changes = [...visualGuideState.pending.entries()];
+  if (!changes.length) return;
+  $("visual-publish-target").textContent = `${visualGuideState.path} · ${visualGuideState.branch}`;
+  const list = changes.map(([id, url]) => {
+    const entry = visualGuideState.entries.find((item) => item.id === id);
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = entry?.title || id;
+    const oldUrl = document.createElement("code");
+    oldUrl.textContent = `Old: ${entry?.url || "Unavailable"}`;
+    const newUrl = document.createElement("code");
+    newUrl.textContent = `New: ${url}`;
+    item.append(title, document.createElement("br"), oldUrl, document.createElement("br"), newUrl);
+    return item;
+  });
+  $("visual-change-list").replaceChildren(...list);
+  $("visual-publish-error").textContent = "";
+  $("visual-publish-dialog").showModal();
+}
+
+async function publishVisualGuide() {
+  const button = $("confirm-visual-publish");
+  button.disabled = true;
+  button.textContent = "Publishing…";
+  $("visual-publish-error").textContent = "";
+  try {
+    const changes = [...visualGuideState.pending.entries()].map(([id, url]) => ({ id, url }));
+    const result = await api("visual-guide-publish", {
+      method: "POST",
+      body: { changes, sha: visualGuideState.sha, message: $("visual-commit-message").value.trim() || "Update Image Visual Guide images from ac Admin Panel" }
+    });
+    visualGuideState.pending.clear();
+    $("visual-publish-dialog").close();
+    await loadVisualGuide();
+    visualGuideError(`Published ${result.result.count} image change${result.result.count === 1 ? "" : "s"} to ${result.result.branch}.`);
+  } catch (error) {
+    $("visual-publish-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Confirm publish";
+  }
+}
+
 function categoryCard(category, count) {
   const selected = lastCategoryId === category.id;
   const card = document.createElement("button");
@@ -632,7 +911,7 @@ function destinationPicker(prefix) {
 const destinations = { prompt: destinationPicker("prompt"), move: destinationPicker("move") };
 for (const eventName of ["change", "input", "picker-updated"]) $("prompt-destination").addEventListener(eventName, () => { refreshPromptIdPreview(); syncEditorMode(); });
 $("login-form").onsubmit=async e=>{e.preventDefault();$("login-error").textContent="";try{await unlock($("admin-password").value);$("admin-password").value="";}catch(err){$("login-error").textContent=err.status===401?"Incorrect admin password.":err.message;}};
-$("logout-btn").onclick=()=>{state.pending.clear();state.files=[];state.category=null;lastCategoryId=null;lockDashboard();};
+$("logout-btn").onclick=()=>{state.pending.clear();visualGuideState.pending.clear();state.files=[];state.category=null;lastCategoryId=null;lockDashboard();};
 $("refresh-btn").onclick=()=>loadFiles().catch(reportError);$("add-btn").onclick=()=>openEditor();$("search-input").oninput=renderPrompts;
 $("prompt-form").onsubmit=saveEditor;$("close-dialog").onclick=$("cancel-dialog").onclick=()=>$("prompt-dialog").close();
 $("publish-btn").onclick=()=>reviewPublish().catch(reportError);$("close-publish").onclick=$("cancel-publish").onclick=()=>$("publish-dialog").close();$("confirm-publish").onclick=publish;
@@ -642,6 +921,20 @@ $("close-viewer").onclick=()=>$("image-viewer").close();
 $("move-form").onsubmit=moveSelectedPrompt;$("close-move").onclick=$("cancel-move").onclick=()=>$("move-dialog").close();
 $("image-viewer").addEventListener("click",e=>{if(e.target===$("image-viewer"))$("image-viewer").close();});
 $("open-gallery").onclick=()=>showCategories().catch(reportError);
+$("open-visual-guide").onclick=showVisualCategories;
+$("back-to-promto-from-visual").onclick=()=>showView("promto-screen");
+$("back-to-visual-categories").onclick=showVisualCategories;
+$("visual-refresh-btn").onclick=()=>{if(visualGuideState.pending.size&&!confirm("Discard the local Image Visual Guide drafts and reload the registry?"))return;loadVisualGuide().catch(reportVisualGuideError);};
+$("visual-search").oninput=()=>{visualGuideState.page=0;renderVisualGuideCards();};
+$("visual-section-filter").onchange=()=>{visualGuideState.page=0;renderVisualGuideCards();};
+$("visual-page-prev").onclick=()=>{visualGuideState.page=Math.max(0,visualGuideState.page-1);renderVisualGuideCards();};
+$("visual-page-next").onclick=()=>{visualGuideState.page+=1;renderVisualGuideCards();};
+$("visual-url").oninput=()=>previewVisualImage($("visual-url").value.trim());
+$("visual-edit-form").onsubmit=saveVisualImage;
+$("close-visual-edit").onclick=$("cancel-visual-edit").onclick=()=>$("visual-edit-dialog").close();
+$("visual-review-btn").onclick=reviewVisualGuidePublish;
+$("close-visual-publish").onclick=$("cancel-visual-publish").onclick=()=>$("visual-publish-dialog").close();
+$("confirm-visual-publish").onclick=publishVisualGuide;
 $("back-to-categories").onclick=backToCategories;
 $("categories-publish-btn").onclick=()=>reviewPublish().catch(reportError);
 $("back-to-promto").onclick=()=>showView("promto-screen");

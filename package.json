@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vercel dev",
     "start": "vercel dev",
-    "check": "node --check api/index.js && node --check lib/github.js && node --check lib/prompt-files.js"
+    "check": "node --check api/index.js && node --check lib/github.js && node --check lib/prompt-files.js && node --check lib/visual-guide-registry.js"
   },
   "dependencies": {
     "@babel/parser": "^7.27.0",

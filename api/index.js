@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { getConfig, listGalleryFiles, getFile, commitFile } from "../lib/github.js";
+import { getConfig, listGalleryFiles, getFile, commitFile, getVisualGuideRegistry, commitVisualGuideRegistry } from "../lib/github.js";
+import { normalizeCloudinaryImageUrl, parseVisualGuideRegistry, renderVisualGuideRegistry } from "../lib/visual-guide-registry.js";
 import { createPromptFileSource, readPromptRecords, updatePromptRecords } from "../lib/prompt-files.js";
 
 const MAX_CHANGES = 20;
@@ -65,6 +66,36 @@ async function withRecordCounts(files) {
   }));
 }
 
+function visualGuideCommitMessage(message) {
+  if (message === undefined || message === null || message === "") return "Update Image Visual Guide from ac Admin Panel";
+  if (typeof message !== "string" || message.length > 200 || /[\r\n]/.test(message)) throw badRequest("Commit messages must be a single line of 200 characters or fewer.");
+  return message.trim() || "Update Image Visual Guide from ac Admin Panel";
+}
+
+async function publishVisualGuide(changes, sha, message) {
+  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 100 || typeof sha !== "string") {
+    throw badRequest("Provide a registry SHA and between 1 and 100 image changes.");
+  }
+  const ids = new Set();
+  const current = await getVisualGuideRegistry();
+  if (current.sha !== sha) throw Object.assign(new Error("The Visual Guide registry changed since it was loaded. Refresh before publishing."), { httpStatus: 409 });
+  const { entries, initializer } = parseVisualGuideRegistry(current.content);
+  const entryById = new Map(entries.map((entry) => [entry.id, entry]));
+  for (const change of changes) {
+    if (!change || typeof change.id !== "string" || ids.has(change.id) || !entryById.has(change.id)) throw badRequest("Each change must target a unique existing Visual Guide image ID.");
+    ids.add(change.id);
+    entryById.get(change.id).url = normalizeCloudinaryImageUrl(change.url);
+  }
+  const content = renderVisualGuideRegistry(current.content, initializer, entries);
+  try {
+    const { commit } = await commitVisualGuideRegistry({ content, sha, message: visualGuideCommitMessage(message) });
+    return { path: current.path, branch: current.branch, commit: commit?.html_url || null, count: changes.length };
+  } catch (error) {
+    if (error.httpStatus === 409) error.message = "GitHub rejected the save because the registry changed after it was loaded. Refresh and re-apply your edits before publishing.";
+    throw error;
+  }
+}
+
 async function publishChanges(changes, message) {
   if (!Array.isArray(changes) || changes.length === 0 || changes.length > MAX_CHANGES) {
     throw badRequest(`Provide between 1 and ${MAX_CHANGES} file changes.`);
@@ -107,6 +138,14 @@ export default async function handler(req, res) {
     const action = url.searchParams.get("action");
 
     if (req.method === "GET" && action === "config") return send(res, 200, { config: getConfig() });
+    if (req.method === "GET" && action === "visual-guide") {
+      const registry = await getVisualGuideRegistry();
+      return send(res, 200, { path: registry.path, branch: registry.branch, sha: registry.sha, entries: parseVisualGuideRegistry(registry.content).entries });
+    }
+    if (req.method === "POST" && action === "visual-guide-publish") {
+      const { changes, sha, message } = req.body || {};
+      return send(res, 200, { ok: true, result: await publishVisualGuide(changes, sha, message) });
+    }
     if (req.method === "GET" && action === "categories") {
       const files = await listGalleryFiles();
       const { root } = getConfig();
